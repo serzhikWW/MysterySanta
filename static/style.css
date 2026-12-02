@@ -1,0 +1,219 @@
+/* ===== Тайный Санта: новогодняя тема поверх Pico.css ===== */
+
+:root {
+  --santa-navy: #0b1d3a;
+  --santa-navy-2: #10284f;
+  --santa-navy-3: #17366a;
+  --santa-red: #d62839;
+  --santa-red-dark: #a91d2c;
+  --santa-gold: #f2c14e;
+  --santa-gold-dark: #d9a52c;
+  --santa-snow: #f4f8ff;
+}
+
+/* (0,2,0) — перебивает [data-theme=dark] из Pico */
+:root[data-theme="dark"] {
+  --pico-background-color: var(--santa-navy);
+  --pico-color: #dfe7f5;
+  --pico-muted-color: #9fb0cc;
+  --pico-card-background-color: var(--santa-navy-2);
+  --pico-card-sectioning-background-color: var(--santa-navy-3);
+  --pico-card-box-shadow: 0 8px 30px rgba(0, 0, 0, .35);
+  --pico-form-element-background-color: #0d2245;
+  --pico-form-element-border-color: #2a4a80;
+  --pico-form-element-focus-color: var(--santa-gold);
+  --pico-primary: var(--santa-gold);
+  --pico-primary-hover: #ffd877;
+  --pico-primary-underline: rgba(242, 193, 78, .5);
+  --pico-primary-background: var(--santa-red);
+  --pico-primary-border: var(--santa-red);
+  --pico-primary-hover-background: var(--santa-red-dark);
+  --pico-primary-hover-border: var(--santa-red-dark);
+  --pico-primary-focus: rgba(242, 193, 78, .35);
+  --pico-primary-inverse: #fff;
+  --pico-h1-color: var(--santa-gold);
+  --pico-h2-color: var(--santa-gold);
+  --pico-h3-color: var(--santa-snow);
+  --pico-h4-color: var(--santa-snow);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at top, #1a3a73 0%, transparent 60%),
+    var(--santa-navy);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+header.container, main.container, footer.container {
+  position: relative;
+  z-index: 1;
+}
+
+footer.container { text-align: center; padding-block: 2rem; color: var(--pico-muted-color); }
+
+.brand { color: var(--santa-snow) !important; text-decoration: none; }
+.brand strong { color: var(--santa-gold); }
+nav .who { color: var(--pico-muted-color); }
+
+.narrow { max-width: 520px; margin-inline: auto; }
+.inline { display: inline; margin: 0; }
+.small { padding: .3rem .8rem; font-size: .85rem; margin: 0; width: auto; }
+
+article { border-top: 3px solid var(--santa-red); }
+article > header strong { color: var(--santa-gold); }
+
+/* Золотая кнопка */
+button.gold {
+  --pico-background-color: var(--santa-gold);
+  --pico-border-color: var(--santa-gold);
+  --pico-color: #2a1b00;
+  font-weight: 700;
+}
+button.gold:hover {
+  --pico-background-color: var(--santa-gold-dark);
+  --pico-border-color: var(--santa-gold-dark);
+}
+
+/* Flash-сообщения */
+.flash {
+  padding: .8rem 1rem;
+  border-radius: var(--pico-border-radius);
+  margin-bottom: 1rem;
+  border-left: 4px solid;
+  background: rgba(255, 255, 255, .05);
+}
+.flash-success { border-color: #3fbf6f; }
+.flash-error   { border-color: var(--santa-red); background: rgba(214, 40, 57, .12); }
+.flash-warning { border-color: var(--santa-gold); background: rgba(242, 193, 78, .1); }
+.flash-info, .flash-message { border-color: #6aa5ff; }
+
+/* Бейджи */
+.badge {
+  display: inline-block;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.badge-open  { background: rgba(63, 191, 111, .18); color: #7fe0a5; }
+.badge-drawn { background: rgba(242, 193, 78, .18); color: var(--santa-gold); }
+
+/* Карточки групп */
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1rem;
+}
+.group-card header { display: flex; justify-content: space-between; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.empty { text-align: center; }
+
+.members { columns: 2; padding-left: 1.2rem; }
+.members li { list-style: "🎄 "; }
+.exclusions li { list-style: none; display: flex; gap: .8rem; align-items: center; margin-bottom: .4rem; }
+
+/* Блок «Ты даришь» */
+.gift {
+  text-align: center;
+  border: 2px solid var(--santa-gold);
+  background:
+    repeating-linear-gradient(45deg, rgba(214, 40, 57, .08) 0 14px, transparent 14px 28px),
+    var(--santa-navy-2);
+}
+.gift-label { text-transform: uppercase; letter-spacing: .15em; color: var(--pico-muted-color); margin: 0; }
+.gift-name { font-size: 2.2rem; margin: .3rem 0 1rem; }
+.wishes {
+  white-space: pre-wrap;
+  text-align: left;
+  background: rgba(0, 0, 0, .2);
+  padding: 1rem;
+  border-radius: var(--pico-border-radius);
+  border-left: 3px solid var(--santa-red);
+}
+.countdown-box { margin-top: 1.5rem; }
+.countdown {
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--santa-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Чат */
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: .7rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: .5rem;
+}
+.msg { max-width: 78%; padding: .6rem .9rem; border-radius: 14px; }
+.msg-mine   { align-self: flex-end; background: var(--santa-red); color: #fff; border-bottom-right-radius: 4px; }
+.msg-theirs { align-self: flex-start; background: var(--santa-navy-3); border-bottom-left-radius: 4px; }
+.msg-meta { font-size: .72rem; opacity: .75; margin-bottom: .2rem; }
+.msg-text { white-space: pre-wrap; word-wrap: break-word; }
+.chat-empty { text-align: center; color: var(--pico-muted-color); }
+
+/* ===== Падающий снег — чистый CSS =====
+   Каждый слой — плитка из точек (radial-gradient), повторённая по экрану.
+   Слой сдвигается вниз ровно на высоту плитки, поэтому цикл бесшовный. */
+.snow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+.snow-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--tile));
+  bottom: 0;
+  background-repeat: repeat;
+  background-size: var(--tile) var(--tile);
+  animation: snowfall var(--speed) linear infinite;
+  will-change: transform;
+}
+.snow-1 {
+  --tile: 220px;
+  --speed: 14s;
+  opacity: .9;
+  background-image:
+    radial-gradient(2px 2px at 20px 30px, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 90px 120px, #fff 50%, transparent 51%),
+    radial-gradient(3px 3px at 160px 60px, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 200px 180px, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 50px 200px, #fff 50%, transparent 51%),
+    radial-gradient(3px 3px at 130px 160px, #fff 50%, transparent 51%);
+}
+.snow-2 {
+  --tile: 340px;
+  --speed: 22s;
+  opacity: .6;
+  background-image:
+    radial-gradient(4px 4px at 40px 80px, #fff 50%, transparent 51%),
+    radial-gradient(3px 3px at 250px 40px, #fff 50%, transparent 51%),
+    radial-gradient(4px 4px at 170px 260px, #fff 50%, transparent 51%),
+    radial-gradient(3px 3px at 300px 190px, #fff 50%, transparent 51%),
+    radial-gradient(4px 4px at 90px 310px, #fff 50%, transparent 51%);
+}
+.snow-3 {
+  --tile: 500px;
+  --speed: 35s;
+  opacity: .35;
+  filter: blur(1px);
+  background-image:
+    radial-gradient(6px 6px at 80px 120px, #fff 50%, transparent 51%),
+    radial-gradient(5px 5px at 380px 60px, #fff 50%, transparent 51%),
+    radial-gradient(6px 6px at 260px 380px, #fff 50%, transparent 51%),
+    radial-gradient(5px 5px at 450px 300px, #fff 50%, transparent 51%);
+}
+@keyframes snowfall {
+  from { transform: translateY(0); }
+  to   { transform: translateY(var(--tile)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snow-layer { animation: none; }
+}

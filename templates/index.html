@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Мои группы{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Мои группы</h1>
+  <p>Создайте группу и отправьте друзьям ссылку-приглашение.</p>
+</hgroup>
+
+{% if groups %}
+  <div class="grid-cards">
+    {% for gr in groups %}
+      <article class="group-card">
+        <header>
+          <a href="{{ url_for('group_detail', group_id=gr.id) }}"><strong>{{ gr.title }}</strong></a>
+          {% if gr.status == 'drawn' %}
+            <span class="badge badge-drawn">жеребьёвка проведена</span>
+          {% else %}
+            <span class="badge badge-open">набор открыт</span>
+          {% endif %}
+        </header>
+        <p>
+          📅 {{ gr.exchange_date | ru_date }}<br>
+          {% if gr.budget %}💰 {{ gr.budget }}<br>{% endif %}
+          👥 участников: {{ gr.members }}{% if gr.is_owner %} · вы организатор{% endif %}
+        </p>
+        <a href="{{ url_for('group_detail', group_id=gr.id) }}" role="button" class="outline small">Открыть</a>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <article class="empty">
+    <p>🎄 Пока у вас нет групп.</p>
+    <a href="{{ url_for('group_new') }}" role="button">Создать первую группу</a>
+  </article>
+{% endif %}
+{% endblock %}

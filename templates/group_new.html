@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Новая группа{% endblock %}
+{% block content %}
+<article class="narrow">
+  <header><h1>Новая группа</h1></header>
+  <form method="post" action="{{ url_for('group_new') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Название
+      <input name="title" value="{{ form.title }}" required maxlength="100" placeholder="Офис, 3 этаж" autofocus>
+    </label>
+    <div class="grid">
+      <label>Бюджет
+        <input name="budget" value="{{ form.budget }}" maxlength="50" placeholder="до 2000 ₽">
+      </label>
+      <label>Дата обмена
+        <input type="date" name="exchange_date" value="{{ form.exchange_date }}" min="{{ today }}" required>
+      </label>
+    </div>
+    <label>Ваши пожелания
+      <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вы хотели бы получить (или точно не хотели бы)">{{ form.wishes }}</textarea>
+      <small>Вы автоматически станете участником группы.</small>
+    </label>
+    <button type="submit">Создать группу</button>
+  </form>
+</article>
+{% endblock %}

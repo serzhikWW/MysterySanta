@@ -1,0 +1,702 @@
+"""Тайный Санта — Flask + SQLite (без ORM)."""
+
+import os
+import random
+import re
+import secrets
+import sqlite3
+from datetime import date, datetime
+from functools import wraps
+
+from flask import (
+    Flask, abort, flash, g, redirect, render_template, request, session, url_for,
+)
+from flask_wtf.csrf import CSRFError, CSRFProtect
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-insecure-key-change-me"),
+    DATABASE=os.environ.get("DATABASE_PATH", os.path.join(BASE_DIR, "santa.db")),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
+    WTF_CSRF_TIME_LIMIT=None,  # токен живёт столько же, сколько сессия
+)
+csrf = CSRFProtect(app)
+
+# За reverse proxy (Caddy/nginx): доверяем ОДНОМУ прокси заголовкам
+# X-Forwarded-For/Proto/Host — тогда ссылки-приглашения строятся с https://
+# и правильным доменом. Без прокси не включать: заголовки можно подделать.
+if os.environ.get("TRUST_PROXY") == "1":
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,30}$")
+INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
+MIN_PASSWORD = 8
+MIN_MEMBERS = 3
+DRAW_ATTEMPTS = 1000
+MAX_WISHES = 2000
+MAX_MESSAGE = 1000
+
+# Хэш-заглушка: проверяем пароль даже для несуществующего логина,
+# чтобы время ответа не выдавало, существует ли пользователь.
+_DUMMY_HASH = generate_password_hash("dummy-password-for-timing")
+
+
+# --------------------------------------------------------------------------- #
+# База данных
+# --------------------------------------------------------------------------- #
+
+def get_db():
+    if "db" not in g:
+        # isolation_level=None — автокоммит; многошаговые операции
+        # оборачиваем в явные BEGIN IMMEDIATE / COMMIT.
+        conn = sqlite3.connect(app.config["DATABASE"], isolation_level=None, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        g.db = conn
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_exc):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
+
+
+def init_db():
+    with open(os.path.join(BASE_DIR, "schema.sql"), encoding="utf-8") as f:
+        schema = f.read()
+    conn = sqlite3.connect(app.config["DATABASE"])
+    try:
+        conn.executescript(schema)
+    finally:
+        conn.close()
+
+
+def query_one(sql, params=()):
+    return get_db().execute(sql, params).fetchone()
+
+
+def query_all(sql, params=()):
+    return get_db().execute(sql, params).fetchall()
+
+
+class Transaction:
+    """with Transaction(db): ... — BEGIN IMMEDIATE, COMMIT или ROLLBACK."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        return self.db
+
+    def __exit__(self, exc_type, _exc, _tb):
+        self.db.execute("ROLLBACK" if exc_type else "COMMIT")
+        return False
+
+
+# --------------------------------------------------------------------------- #
+# Хелперы
+# --------------------------------------------------------------------------- #
+
+def plural_ru(n, forms):
+    n = abs(n)
+    if n % 10 == 1 and n % 100 != 11:
+        return forms[0]
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return forms[1]
+    return forms[2]
+
+
+@app.template_filter("ru_date")
+def ru_date(value):
+    try:
+        return date.fromisoformat(value).strftime("%d.%m.%Y")
+    except (TypeError, ValueError):
+        return value
+
+
+@app.template_filter("ru_dt")
+def ru_dt(value):
+    try:
+        return datetime.fromisoformat(value).strftime("%d.%m %H:%M")
+    except (TypeError, ValueError):
+        return value
+
+
+@app.before_request
+def load_user():
+    g.user = None
+    uid = session.get("user_id")
+    if uid is not None:
+        g.user = query_one(
+            "SELECT id, username, display_name FROM users WHERE id = ?", (uid,)
+        )
+        if g.user is None:
+            session.clear()
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if g.user is None:
+            flash("Сначала войдите.", "warning")
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def login_user(user_id):
+    """Ротация сессии при входе, но с сохранением ожидающего инвайта."""
+    pending = session.get("pending_invite")
+    session.clear()
+    session["user_id"] = user_id
+    if pending:
+        session["pending_invite"] = pending
+
+
+def redirect_after_auth():
+    token = session.pop("pending_invite", None)
+    if token and INVITE_RE.match(token):
+        return redirect(url_for("join", invite_token=token))
+    return redirect(url_for("index"))
+
+
+def load_group_for_member(group_id):
+    """Группа + пожелания текущего пользователя. Не участник -> 404."""
+    group = query_one(
+        """SELECT gr.*, m.wishes AS my_wishes
+             FROM "groups" gr
+             JOIN memberships m ON m.group_id = gr.id AND m.user_id = ?
+            WHERE gr.id = ?""",
+        (g.user["id"], group_id),
+    )
+    if group is None:
+        abort(404)
+    return group
+
+
+def require_owner_open(group):
+    if group["owner_id"] != g.user["id"]:
+        abort(403)
+    if group["status"] != "open":
+        flash("Жеребьёвка уже проведена — изменения невозможны.", "warning")
+        return False
+    return True
+
+
+def build_cycle(member_ids, excluded_pairs, attempts=DRAW_ATTEMPTS):
+    """Один гамильтонов цикл: каждый дарит следующему, последний — первому.
+
+    Возвращает список (santa_id, recipient_id) или None, если за `attempts`
+    перемешиваний не удалось обойти исключения.
+    """
+    rng = random.SystemRandom()
+    ids = list(member_ids)
+    n = len(ids)
+    if n < 2:
+        return None
+    for _ in range(attempts):
+        rng.shuffle(ids)
+        pairs = [(ids[i], ids[(i + 1) % n]) for i in range(n)]
+        if all(frozenset(p) not in excluded_pairs for p in pairs):
+            return pairs
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Авторизация
+# --------------------------------------------------------------------------- #
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if g.user:
+        return redirect_after_auth()
+    form = {"username": "", "display_name": ""}
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        display_name = request.form.get("display_name", "").strip()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm", "")
+        form = {"username": username, "display_name": display_name}
+
+        errors = []
+        if not USERNAME_RE.match(username):
+            errors.append("Логин: 3–30 символов, только латиница, цифры и «_».")
+        if not 1 <= len(display_name) <= 50:
+            errors.append("Имя: от 1 до 50 символов.")
+        if len(password) < MIN_PASSWORD:
+            errors.append(f"Пароль должен быть не короче {MIN_PASSWORD} символов.")
+        if password != confirm:
+            errors.append("Пароли не совпадают.")
+
+        if not errors:
+            try:
+                cur = get_db().execute(
+                    "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
+                    (username, display_name, generate_password_hash(password)),
+                )
+            except sqlite3.IntegrityError:
+                errors.append("Такой логин уже занят.")
+            else:
+                login_user(cur.lastrowid)
+                flash(f"Добро пожаловать, {display_name}! 🎄", "success")
+                return redirect_after_auth()
+        for e in errors:
+            flash(e, "error")
+    return render_template("register.html", form=form)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if g.user:
+        return redirect_after_auth()
+    username = ""
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = query_one(
+            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
+        )
+        ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password)
+        if user and ok:
+            login_user(user["id"])
+            return redirect_after_auth()
+        flash("Неверный логин или пароль.", "error")
+    return render_template("login.html", username=username)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    flash("Вы вышли. До встречи под ёлкой!", "success")
+    return redirect(url_for("login"))
+
+
+# --------------------------------------------------------------------------- #
+# Группы
+# --------------------------------------------------------------------------- #
+
+@app.route("/")
+@login_required
+def index():
+    groups = query_all(
+        """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
+                  gr.owner_id = ? AS is_owner,
+                  (SELECT COUNT(*) FROM memberships mm WHERE mm.group_id = gr.id) AS members
+             FROM "groups" gr
+             JOIN memberships m ON m.group_id = gr.id
+            WHERE m.user_id = ?
+            ORDER BY gr.exchange_date, gr.id""",
+        (g.user["id"], g.user["id"]),
+    )
+    return render_template("index.html", groups=groups)
+
+
+@app.route("/groups/new", methods=["GET", "POST"])
+@login_required
+def group_new():
+    form = {"title": "", "budget": "", "exchange_date": "", "wishes": ""}
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip() for k in form}
+        errors = []
+        if not 1 <= len(form["title"]) <= 100:
+            errors.append("Название: от 1 до 100 символов.")
+        if len(form["budget"]) > 50:
+            errors.append("Бюджет: не длиннее 50 символов.")
+        if len(form["wishes"]) > MAX_WISHES:
+            errors.append(f"Пожелания: не длиннее {MAX_WISHES} символов.")
+        try:
+            ex_date = date.fromisoformat(form["exchange_date"])
+            if ex_date < date.today():
+                errors.append("Дата обмена не может быть в прошлом.")
+        except ValueError:
+            errors.append("Укажите корректную дату обмена.")
+
+        if not errors:
+            db = get_db()
+            with Transaction(db):
+                cur = db.execute(
+                    """INSERT INTO "groups" (owner_id, title, budget, exchange_date, invite_token)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (g.user["id"], form["title"], form["budget"],
+                     ex_date.isoformat(), secrets.token_urlsafe(16)),
+                )
+                group_id = cur.lastrowid
+                db.execute(
+                    "INSERT INTO memberships (group_id, user_id, wishes) VALUES (?, ?, ?)",
+                    (group_id, g.user["id"], form["wishes"]),
+                )
+            flash("Группа создана! Отправьте друзьям ссылку-приглашение.", "success")
+            return redirect(url_for("group_detail", group_id=group_id))
+        for e in errors:
+            flash(e, "error")
+    return render_template("group_new.html", form=form, today=date.today().isoformat())
+
+
+@app.route("/join/<invite_token>", methods=["GET", "POST"])
+def join(invite_token):
+    if not INVITE_RE.match(invite_token):
+        abort(404)
+    group = query_one(
+        """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
+                  u.display_name AS owner_name
+             FROM "groups" gr JOIN users u ON u.id = gr.owner_id
+            WHERE gr.invite_token = ?""",
+        (invite_token,),
+    )
+    if group is None:
+        abort(404)
+
+    if g.user is None:
+        session["pending_invite"] = invite_token
+        flash(f"Чтобы вступить в «{group['title']}», войдите или зарегистрируйтесь.", "info")
+        return redirect(url_for("login"))
+
+    if query_one(
+        "SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?",
+        (group["id"], g.user["id"]),
+    ):
+        return redirect(url_for("group_detail", group_id=group["id"]))
+
+    if group["status"] != "open":
+        flash("Жеребьёвка в этой группе уже проведена — вступить нельзя.", "warning")
+        return redirect(url_for("index"))
+
+    wishes = ""
+    if request.method == "POST":
+        wishes = request.form.get("wishes", "").strip()
+        if len(wishes) > MAX_WISHES:
+            flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
+        else:
+            db = get_db()
+            try:
+                with Transaction(db):
+                    # Повторная проверка статуса внутри транзакции:
+                    # параллельная жеребьёвка не даст «проскочить».
+                    cur = db.execute(
+                        """INSERT INTO memberships (group_id, user_id, wishes)
+                           SELECT id, ?, ? FROM "groups" WHERE id = ? AND status = 'open'""",
+                        (g.user["id"], wishes, group["id"]),
+                    )
+            except sqlite3.IntegrityError:
+                return redirect(url_for("group_detail", group_id=group["id"]))
+            if cur.rowcount == 0:
+                flash("Жеребьёвка уже проведена — вступить нельзя.", "warning")
+                return redirect(url_for("index"))
+            flash(f"Вы в игре «{group['title']}»! 🎁", "success")
+            return redirect(url_for("group_detail", group_id=group["id"]))
+    return render_template("join.html", group=group, wishes=wishes)
+
+
+@app.route("/groups/<int:group_id>")
+@login_required
+def group_detail(group_id):
+    group = load_group_for_member(group_id)
+    is_owner = group["owner_id"] == g.user["id"]
+    members = query_all(
+        """SELECT u.id, u.display_name
+             FROM memberships m JOIN users u ON u.id = m.user_id
+            WHERE m.group_id = ?
+            ORDER BY u.display_name COLLATE NOCASE""",
+        (group_id,),
+    )
+    ctx = {"group": group, "is_owner": is_owner, "members": members,
+           "min_members": MIN_MEMBERS}
+
+    if group["status"] == "open":
+        ctx["invite_url"] = url_for("join", invite_token=group["invite_token"], _external=True)
+        if is_owner:
+            ctx["exclusions"] = query_all(
+                """SELECT e.id, ua.display_name AS a_name, ub.display_name AS b_name
+                     FROM exclusions e
+                     JOIN users ua ON ua.id = e.user_a_id
+                     JOIN users ub ON ub.id = e.user_b_id
+                    WHERE e.group_id = ?
+                    ORDER BY e.id""",
+                (group_id,),
+            )
+    else:
+        # Только ТОТ, кому дарю я. Кто дарит мне — не запрашиваем вовсе.
+        ctx["recipient"] = query_one(
+            """SELECT u.display_name, m.wishes
+                 FROM assignments a
+                 JOIN users u ON u.id = a.recipient_id
+                 JOIN memberships m ON m.group_id = a.group_id AND m.user_id = a.recipient_id
+                WHERE a.group_id = ? AND a.santa_id = ?""",
+            (group_id, g.user["id"]),
+        )
+        days_left = (date.fromisoformat(group["exchange_date"]) - date.today()).days
+        ctx["days_left"] = days_left
+        ctx["days_word"] = plural_ru(days_left, ("день", "дня", "дней"))
+    return render_template("group.html", **ctx)
+
+
+@app.route("/groups/<int:group_id>/wishes", methods=["POST"])
+@login_required
+def update_wishes(group_id):
+    group = load_group_for_member(group_id)
+    if group["status"] != "open":
+        flash("После жеребьёвки пожелания менять нельзя.", "warning")
+        return redirect(url_for("group_detail", group_id=group_id))
+    wishes = request.form.get("wishes", "").strip()
+    if len(wishes) > MAX_WISHES:
+        flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
+    else:
+        get_db().execute(
+            "UPDATE memberships SET wishes = ? WHERE group_id = ? AND user_id = ?",
+            (wishes, group_id, g.user["id"]),
+        )
+        flash("Пожелания сохранены.", "success")
+    return redirect(url_for("group_detail", group_id=group_id))
+
+
+@app.route("/groups/<int:group_id>/exclusions", methods=["POST"])
+@login_required
+def add_exclusion(group_id):
+    group = load_group_for_member(group_id)
+    if not require_owner_open(group):
+        return redirect(url_for("group_detail", group_id=group_id))
+    try:
+        a = int(request.form.get("user_a", ""))
+        b = int(request.form.get("user_b", ""))
+    except ValueError:
+        abort(400)
+    if a == b:
+        flash("Выберите двух разных участников.", "error")
+        return redirect(url_for("group_detail", group_id=group_id))
+
+    count = query_one(
+        "SELECT COUNT(*) AS c FROM memberships WHERE group_id = ? AND user_id IN (?, ?)",
+        (group_id, a, b),
+    )["c"]
+    if count != 2:
+        abort(400)
+    a, b = min(a, b), max(a, b)
+    try:
+        get_db().execute(
+            "INSERT INTO exclusions (group_id, user_a_id, user_b_id) VALUES (?, ?, ?)",
+            (group_id, a, b),
+        )
+        flash("Исключение добавлено.", "success")
+    except sqlite3.IntegrityError:
+        flash("Такое исключение уже есть.", "info")
+    return redirect(url_for("group_detail", group_id=group_id))
+
+
+@app.route("/groups/<int:group_id>/exclusions/<int:exclusion_id>/delete", methods=["POST"])
+@login_required
+def delete_exclusion(group_id, exclusion_id):
+    group = load_group_for_member(group_id)
+    if require_owner_open(group):
+        get_db().execute(
+            "DELETE FROM exclusions WHERE id = ? AND group_id = ?", (exclusion_id, group_id)
+        )
+        flash("Исключение удалено.", "success")
+    return redirect(url_for("group_detail", group_id=group_id))
+
+
+@app.route("/groups/<int:group_id>/draw", methods=["POST"])
+@login_required
+def draw(group_id):
+    group = load_group_for_member(group_id)
+    if group["owner_id"] != g.user["id"]:
+        abort(403)
+
+    db = get_db()
+    result = None
+    with Transaction(db):
+        # Всё читаем заново внутри транзакции (BEGIN IMMEDIATE блокирует запись),
+        # чтобы никто не вступил и жеребьёвка не прошла дважды.
+        status = db.execute('SELECT status FROM "groups" WHERE id = ?', (group_id,)).fetchone()
+        if status["status"] != "open":
+            result = "already"
+        else:
+            member_ids = [r["user_id"] for r in db.execute(
+                "SELECT user_id FROM memberships WHERE group_id = ?", (group_id,))]
+            if len(member_ids) < MIN_MEMBERS:
+                result = "few"
+            else:
+                excluded = {frozenset((r["user_a_id"], r["user_b_id"])) for r in db.execute(
+                    "SELECT user_a_id, user_b_id FROM exclusions WHERE group_id = ?", (group_id,))}
+                pairs = build_cycle(member_ids, excluded)
+                if pairs is None:
+                    result = "impossible"
+                else:
+                    db.executemany(
+                        "INSERT INTO assignments (group_id, santa_id, recipient_id) VALUES (?, ?, ?)",
+                        [(group_id, s, r) for s, r in pairs],
+                    )
+                    db.execute(
+                        """UPDATE "groups" SET status = 'drawn' WHERE id = ? AND status = 'open'""",
+                        (group_id,),
+                    )
+                    result = "ok"
+
+    messages = {
+        "ok": ("Жеребьёвка проведена! Каждый уже видит, кому дарит подарок. 🎅", "success"),
+        "already": ("Жеребьёвка уже была проведена.", "warning"),
+        "few": (f"Нужно минимум {MIN_MEMBERS} участника.", "warning"),
+        "impossible": ("Невозможно с такими исключениями.", "error"),
+    }
+    flash(*messages[result])
+    return redirect(url_for("group_detail", group_id=group_id))
+
+
+# --------------------------------------------------------------------------- #
+# Чаты. Собеседник определяется по (group_id, текущий пользователь, роль) —
+# никаких id собеседника в URL, формах или HTML.
+# --------------------------------------------------------------------------- #
+
+def _read_message():
+    text = request.form.get("text", "").strip()
+    if not text:
+        flash("Сообщение пустое.", "error")
+        return None
+    if len(text) > MAX_MESSAGE:
+        flash(f"Сообщение не длиннее {MAX_MESSAGE} символов.", "error")
+        return None
+    return text
+
+
+def _require_drawn(group):
+    if group["status"] != "drawn":
+        flash("Чаты откроются после жеребьёвки.", "info")
+        return False
+    return True
+
+
+@app.route("/groups/<int:group_id>/chat/recipient", methods=["GET", "POST"])
+@login_required
+def chat_recipient(group_id):
+    """Я — Санта, пишу своему подопечному."""
+    group = load_group_for_member(group_id)
+    if not _require_drawn(group):
+        return redirect(url_for("group_detail", group_id=group_id))
+    me = g.user["id"]
+    row = query_one(
+        """SELECT a.recipient_id, u.display_name
+             FROM assignments a JOIN users u ON u.id = a.recipient_id
+            WHERE a.group_id = ? AND a.santa_id = ?""",
+        (group_id, me),
+    )
+    if row is None:
+        abort(404)
+
+    if request.method == "POST":
+        text = _read_message()
+        if text:
+            get_db().execute(
+                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
+                   VALUES (?, ?, ?, 1, ?)""",
+                (group_id, me, row["recipient_id"], text),
+            )
+        return redirect(url_for("chat_recipient", group_id=group_id))
+
+    rows = query_all(
+        """SELECT from_santa, text, created_at FROM messages
+            WHERE group_id = ? AND santa_id = ? AND recipient_id = ?
+            ORDER BY id""",
+        (group_id, me, row["recipient_id"]),
+    )
+    msgs = [{"mine": bool(r["from_santa"]),
+             "author": "Я (Тайный Санта)" if r["from_santa"] else row["display_name"],
+             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    return render_template(
+        "chat.html", group=group, messages=msgs,
+        heading=f"Чат с подопечным: {row['display_name']}",
+        hint=f"{row['display_name']} видит вас как «Тайный Санта». Не выдайте себя!",
+        action=url_for("chat_recipient", group_id=group_id),
+    )
+
+
+@app.route("/groups/<int:group_id>/chat/santa", methods=["GET", "POST"])
+@login_required
+def chat_santa(group_id):
+    """Я — подопечный, пишу своему (анонимному) Санте."""
+    group = load_group_for_member(group_id)
+    if not _require_drawn(group):
+        return redirect(url_for("group_detail", group_id=group_id))
+    me = g.user["id"]
+    # santa_id остаётся только в этой функции и никогда не уходит в шаблон.
+    row = query_one(
+        "SELECT santa_id FROM assignments WHERE group_id = ? AND recipient_id = ?",
+        (group_id, me),
+    )
+    if row is None:
+        abort(404)
+    santa_id = row["santa_id"]
+
+    if request.method == "POST":
+        text = _read_message()
+        if text:
+            get_db().execute(
+                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
+                   VALUES (?, ?, ?, 0, ?)""",
+                (group_id, santa_id, me, text),
+            )
+        return redirect(url_for("chat_santa", group_id=group_id))
+
+    rows = query_all(
+        """SELECT from_santa, text, created_at FROM messages
+            WHERE group_id = ? AND santa_id = ? AND recipient_id = ?
+            ORDER BY id""",
+        (group_id, santa_id, me),
+    )
+    msgs = [{"mine": not r["from_santa"],
+             "author": "Тайный Санта 🎅" if r["from_santa"] else "Я",
+             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    return render_template(
+        "chat.html", group=group, messages=msgs,
+        heading="Чат с моим Тайным Сантой",
+        hint="Имя вашего Санты скрыто. Можно задать вопрос или уточнить пожелания.",
+        action=url_for("chat_santa", group_id=group_id),
+    )
+
+
+@app.route("/healthz")
+def healthz():
+    """Для healthcheck контейнера: приложение живо и база отвечает."""
+    get_db().execute("SELECT 1").fetchone()
+    return {"status": "ok"}
+
+
+# --------------------------------------------------------------------------- #
+# Ошибки
+# --------------------------------------------------------------------------- #
+
+@app.errorhandler(404)
+def not_found(_e):
+    return render_template("error.html", code=404, message="Страница не найдена."), 404
+
+
+@app.errorhandler(403)
+def forbidden(_e):
+    return render_template("error.html", code=403, message="Недостаточно прав."), 403
+
+
+@app.errorhandler(400)
+def bad_request(_e):
+    return render_template("error.html", code=400, message="Некорректный запрос."), 400
+
+
+@app.errorhandler(CSRFError)
+def csrf_error(_e):
+    return render_template(
+        "error.html", code=400,
+        message="Форма устарела (CSRF). Обновите страницу и попробуйте снова.",
+    ), 400
+
+
+# База создаётся при первом запуске (и при импорте из WSGI на PythonAnywhere).
+init_db()
+
+if __name__ == "__main__":
+    app.run(debug=True)

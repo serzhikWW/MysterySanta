@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Чат · {{ group.title }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb">
+  <ul>
+    <li><a href="{{ url_for('index') }}">Группы</a></li>
+    <li><a href="{{ url_for('group_detail', group_id=group.id) }}">{{ group.title }}</a></li>
+    <li>Чат</li>
+  </ul>
+</nav>
+
+<article class="chat">
+  <header>
+    <hgroup>
+      <h2>{{ heading }}</h2>
+      <p>{{ hint }}</p>
+    </hgroup>
+  </header>
+
+  <div class="chat-log">
+    {% for m in messages %}
+      <div class="msg {{ 'msg-mine' if m.mine else 'msg-theirs' }}">
+        <div class="msg-meta">{{ m.author }} · {{ m.created_at | ru_dt }}</div>
+        <div class="msg-text">{{ m.text }}</div>
+      </div>
+    {% else %}
+      <p class="chat-empty">Сообщений пока нет. Начните разговор!</p>
+    {% endfor %}
+  </div>
+
+  <footer>
+    <form method="post" action="{{ action }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <fieldset role="group">
+        <input name="text" required maxlength="1000" placeholder="Ваше сообщение…" autocomplete="off" autofocus>
+        <button type="submit">Отправить</button>
+      </fieldset>
+    </form>
+  </footer>
+</article>
+{% endblock %}

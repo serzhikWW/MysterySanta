@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Регистрация{% endblock %}
+{% block content %}
+<article class="narrow">
+  <header><h1>Регистрация</h1></header>
+  <form method="post" action="{{ url_for('register') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Логин
+      <input name="username" value="{{ form.username }}" required minlength="3" maxlength="30"
+             pattern="[A-Za-z0-9_]{3,30}" autocomplete="username" autofocus>
+      <small>3–30 символов: латиница, цифры, «_»</small>
+    </label>
+    <label>Как вас называть
+      <input name="display_name" value="{{ form.display_name }}" required maxlength="50" autocomplete="nickname">
+    </label>
+    <label>Пароль
+      <input type="password" name="password" required minlength="8" autocomplete="new-password">
+      <small>Не меньше 8 символов</small>
+    </label>
+    <label>Повторите пароль
+      <input type="password" name="confirm" required minlength="8" autocomplete="new-password">
+    </label>
+    <button type="submit">Создать аккаунт</button>
+  </form>
+  <footer>Уже есть аккаунт? <a href="{{ url_for('login') }}">Войти</a></footer>
+</article>
+{% endblock %}

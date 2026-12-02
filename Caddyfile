@@ -1,0 +1,15 @@
+# Caddy сам получает и продлевает HTTPS-сертификат для $DOMAIN.
+# DOMAIN=localhost — локальный самоподписанный сертификат для проверки.
+{$DOMAIN} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	reverse_proxy web:8000
+}

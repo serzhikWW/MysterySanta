@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Вступить: {{ group.title }}{% endblock %}
+{% block content %}
+<article class="narrow">
+  <header>
+    <hgroup>
+      <h1>🎁 {{ group.title }}</h1>
+      <p>Вас приглашает {{ group.owner_name }}</p>
+    </hgroup>
+  </header>
+  <p>
+    📅 Обмен подарками: <strong>{{ group.exchange_date | ru_date }}</strong><br>
+    {% if group.budget %}💰 Бюджет: <strong>{{ group.budget }}</strong>{% endif %}
+  </p>
+  <form method="post" action="{{ url_for('join', invite_token=request.view_args.invite_token) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Ваши пожелания
+      <textarea name="wishes" rows="5" maxlength="2000" placeholder="Подскажите своему Санте, что вас порадует">{{ wishes }}</textarea>
+    </label>
+    <button type="submit">Вступить в игру</button>
+  </form>
+</article>
+{% endblock %}
