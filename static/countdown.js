@@ -17,8 +17,15 @@
   function pad(n) { return (n < 10 ? "0" : "") + n; }
 
   function tick() {
-    var diff = Math.floor((target - new Date()) / 1000);
-    if (diff <= 0) { el.textContent = "🎉 Обмен подарками — сегодня!"; return; }
+    var now = new Date();
+    var diff = Math.ceil((target - now) / 1000);
+    if (diff <= 0) {
+      var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      el.previousElementSibling.textContent = target.getTime() === today.getTime()
+        ? "Обмен сегодня" : "Дата обмена прошла";
+      el.hidden = true;
+      return;
+    }
     var d = Math.floor(diff / 86400);
     var h = Math.floor(diff % 86400 / 3600);
     var m = Math.floor(diff % 3600 / 60);

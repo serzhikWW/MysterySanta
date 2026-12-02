@@ -1,23 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Вступить: {{ group.title }}{% endblock %}
+{% block title %}Приглашение в {{ group.title }}{% endblock %}
 {% block content %}
-<article class="narrow">
-  <header>
-    <hgroup>
-      <h1>🎁 {{ group.title }}</h1>
-      <p>Вас приглашает {{ group.owner_name }}</p>
-    </hgroup>
+<div class="narrow invitation">
+  <header class="invitation-header">
+    <span class="envelope" aria-hidden="true"><i></i></span>
+    <p class="invited-by">Вас приглашает {{ group.owner_name }}</p>
+    <h1>{{ group.title }}</h1>
   </header>
-  <p>
-    📅 Обмен подарками: <strong>{{ group.exchange_date | ru_date }}</strong><br>
-    {% if group.budget %}💰 Бюджет: <strong>{{ group.budget }}</strong>{% endif %}
-  </p>
-  <form method="post" action="{{ url_for('join', invite_token=request.view_args.invite_token) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label>Ваши пожелания
-      <textarea name="wishes" rows="5" maxlength="2000" placeholder="Подскажите своему Санте, что вас порадует">{{ wishes }}</textarea>
-    </label>
-    <button type="submit">Вступить в игру</button>
-  </form>
-</article>
+  <section class="surface">
+    <dl class="meta">
+      <div><dt>Дата обмена</dt><dd><time datetime="{{ group.exchange_date }}">{{ group.exchange_date | ru_date }}</time></dd></div>
+      {% if group.budget %}<div><dt>Бюджет</dt><dd>{{ group.budget | rubles }}</dd></div>{% endif %}
+    </dl>
+    {% if not g.user %}
+      {% if group.status == 'open' %}
+        <p class="invite-access-note">Войдите или создайте аккаунт, чтобы вступить в группу.</p>
+        <div class="invite-actions">
+          <a href="{{ url_for('login') }}" class="button button-primary">Войти</a>
+          <a href="{{ url_for('register') }}" class="button button-subtle">Создать аккаунт</a>
+        </div>
+      {% else %}
+        <p class="invite-access-note">Жеребьёвка уже прошла. Если вы участвуете в обмене, войдите, чтобы открыть свой конверт.</p>
+        <a href="{{ url_for('login') }}" class="button button-primary">Войти</a>
+      {% endif %}
+    {% else %}
+      <form class="stack" method="post" action="{{ url_for('join', invite_token=request.view_args.invite_token) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Ваши пожелания <span class="optional">(по желанию)</span>
+          <textarea name="wishes" rows="4" maxlength="2000" placeholder="Подскажите Санте, какой подарок вас порадует">{{ wishes }}</textarea>
+        </label>
+        <button type="submit" class="button button-primary">Вступить в группу</button>
+      </form>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

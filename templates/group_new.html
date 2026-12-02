@@ -1,26 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Новая группа{% endblock %}
 {% block content %}
-<article class="narrow">
-  <header><h1>Новая группа</h1></header>
-  <form method="post" action="{{ url_for('group_new') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label>Название
-      <input name="title" value="{{ form.title }}" required maxlength="100" placeholder="Офис, 3 этаж" autofocus>
-    </label>
-    <div class="grid">
-      <label>Бюджет
-        <input name="budget" value="{{ form.budget }}" maxlength="50" placeholder="до 2000 ₽">
+<div class="setup-page">
+  <a class="back-link" href="{{ url_for('index') }}">Все группы</a>
+  <div class="setup-layout">
+    <header class="page-title">
+      <h1>Новая группа</h1>
+      <p class="intro">Укажите дату обмена. После создания получите ссылку для участников.</p>
+    </header>
+    <form class="surface stack" method="post" action="{{ url_for('group_new') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Название группы
+        <input name="title" value="{{ form.title }}" required maxlength="100" placeholder="Например, Тайный Санта ВШЭ">
       </label>
-      <label>Дата обмена
-        <input type="date" name="exchange_date" value="{{ form.exchange_date }}" min="{{ today }}" required>
+      <div class="field-grid">
+        <label>Дата обмена
+          <input type="date" name="exchange_date" value="{{ form.exchange_date }}" min="{{ today }}" required>
+        </label>
+        <label>Бюджет <span class="optional">(по желанию)</span>
+          <span class="currency-field">
+            <input name="budget" value="{{ form.budget }}" inputmode="numeric" pattern="[0-9]{1,50}"
+                   maxlength="50" placeholder="1500" aria-describedby="budget-hint"
+                   title="Введите целую сумму цифрами">
+            <span aria-hidden="true">₽</span>
+          </span>
+          <small id="budget-hint">Целая сумма в рублях.</small>
+        </label>
+      </div>
+      <label>Ваши пожелания <span class="optional">(по желанию)</span>
+        <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вас порадует?">{{ form.wishes }}</textarea>
+        <small>Вы тоже участвуете. Пожелания увидит ваш Санта.</small>
       </label>
-    </div>
-    <label>Ваши пожелания
-      <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вы хотели бы получить (или точно не хотели бы)">{{ form.wishes }}</textarea>
-      <small>Вы автоматически станете участником группы.</small>
-    </label>
-    <button type="submit">Создать группу</button>
-  </form>
-</article>
+      <button type="submit" class="button button-primary">Создать группу</button>
+    </form>
+    <figure class="setup-art" aria-hidden="true">
+      <img src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
+    </figure>
+  </div>
+</div>
 {% endblock %}

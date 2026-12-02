@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Ошибка {{ code }}{% endblock %}
 {% block content %}
-<article class="narrow empty">
-  <h1>{{ code }}</h1>
-  <p>{{ message }}</p>
-  <a href="{{ url_for('index') }}" role="button" class="outline">На главную</a>
-</article>
+<section class="narrow surface error-page">
+  <p class="muted">Ошибка {{ code }}</p>
+  <h1>{{ message }}</h1>
+  <a href="{{ url_for('index') }}" class="button button-primary">{{ 'К моим группам' if g.user else 'На страницу входа' }}</a>
+</section>
 {% endblock %}

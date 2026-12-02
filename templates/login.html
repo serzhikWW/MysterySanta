@@ -1,18 +1,17 @@
-{% extends "base.html" %}
+{% extends "auth.html" %}
 {% block title %}Вход{% endblock %}
-{% block content %}
-<article class="narrow">
-  <header><h1>Вход</h1></header>
-  <form method="post" action="{{ url_for('login') }}">
+{% block auth_form %}
+  <h1 id="auth-title">Войти</h1>
+  <p class="intro">Войдите, чтобы открыть свои группы или принять приглашение.</p>
+  <form class="stack" method="post" action="{{ url_for('login') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Логин
-      <input name="username" value="{{ username }}" required autocomplete="username" autofocus>
+      <input name="username" value="{{ username }}" required autocomplete="username" autocapitalize="none">
     </label>
     <label>Пароль
       <input type="password" name="password" required autocomplete="current-password">
     </label>
-    <button type="submit">Войти</button>
+    <button type="submit" class="button button-primary">Войти</button>
   </form>
-  <footer>Нет аккаунта? <a href="{{ url_for('register') }}">Зарегистрироваться</a></footer>
-</article>
+  <p class="auth-switch">Первый раз? <a href="{{ url_for('register') }}">Создать аккаунт</a></p>
 {% endblock %}

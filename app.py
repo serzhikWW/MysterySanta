@@ -36,6 +36,7 @@ if os.environ.get("TRUST_PROXY") == "1":
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
+BUDGET_PATTERN = re.compile(r"[0-9]{1,50}")
 MIN_PASSWORD = 8
 MIN_MEMBERS = 3
 DRAW_ATTEMPTS = 1000
@@ -115,6 +116,13 @@ def plural_ru(n, forms):
     return forms[2]
 
 
+@app.template_filter("rubles")
+def rubles(value):
+    if BUDGET_PATTERN.fullmatch(value):
+        return f"{int(value):,}".replace(",", "\u202f") + "\u00a0₽"
+    return value
+
+
 @app.template_filter("ru_date")
 def ru_date(value):
     try:
@@ -147,7 +155,8 @@ def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if g.user is None:
-            flash("Сначала войдите.", "warning")
+            if request.endpoint != "index":
+                flash("Сначала войдите.", "warning")
             return redirect(url_for("login"))
         return view(*args, **kwargs)
     return wrapped
@@ -247,7 +256,7 @@ def register():
                 errors.append("Такой логин уже занят.")
             else:
                 login_user(cur.lastrowid)
-                flash(f"Добро пожаловать, {display_name}! 🎄", "success")
+                flash(f"Добро пожаловать, {display_name}!", "celebrate-registration")
                 return redirect_after_auth()
         for e in errors:
             flash(e, "error")
@@ -268,6 +277,7 @@ def login():
         ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password)
         if user and ok:
             login_user(user["id"])
+            flash("", "celebrate-login")
             return redirect_after_auth()
         flash("Неверный логин или пароль.", "error")
     return render_template("login.html", username=username)
@@ -309,8 +319,8 @@ def group_new():
         errors = []
         if not 1 <= len(form["title"]) <= 100:
             errors.append("Название: от 1 до 100 символов.")
-        if len(form["budget"]) > 50:
-            errors.append("Бюджет: не длиннее 50 символов.")
+        if form["budget"] and not BUDGET_PATTERN.fullmatch(form["budget"]):
+            errors.append("Бюджет: введите целую сумму в рублях цифрами.")
         if len(form["wishes"]) > MAX_WISHES:
             errors.append(f"Пожелания: не длиннее {MAX_WISHES} символов.")
         try:
@@ -357,8 +367,7 @@ def join(invite_token):
 
     if g.user is None:
         session["pending_invite"] = invite_token
-        flash(f"Чтобы вступить в «{group['title']}», войдите или зарегистрируйтесь.", "info")
-        return redirect(url_for("login"))
+        return render_template("join.html", group=group, wishes="")
 
     if query_one(
         "SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?",
@@ -541,7 +550,7 @@ def draw(group_id):
                     result = "ok"
 
     messages = {
-        "ok": ("Жеребьёвка проведена! Каждый уже видит, кому дарит подарок. 🎅", "success"),
+        "ok": ("Жеребьёвка проведена! Участники могут открыть свои конверты.", "success"),
         "already": ("Жеребьёвка уже была проведена.", "warning"),
         "few": (f"Нужно минимум {MIN_MEMBERS} участника.", "warning"),
         "impossible": ("Невозможно с такими исключениями.", "error"),

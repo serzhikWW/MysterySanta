@@ -1,140 +1,169 @@
 {% extends "base.html" %}
 {% block title %}{{ group.title }}{% endblock %}
 {% block content %}
-<hgroup>
-  <h1>{{ group.title }}</h1>
-  <p>
-    📅 {{ group.exchange_date | ru_date }}
-    {% if group.budget %} · 💰 {{ group.budget }}{% endif %}
-    · {% if group.status == 'drawn' %}<span class="badge badge-drawn">жеребьёвка проведена</span>
-      {% else %}<span class="badge badge-open">набор открыт</span>{% endif %}
-  </p>
-</hgroup>
+<a class="back-link" href="{{ url_for('index') }}">Все группы</a>
+<header class="group-title page-title">
+  <div>
+    <span class="status status-{{ group.status }}">{{ 'Набор открыт' if group.status == 'open' else 'Жеребьёвка прошла' }}</span>
+    <h1>{{ group.title }}</h1>
+  </div>
+  <dl class="meta">
+    <div><dt>Дата обмена</dt><dd><time datetime="{{ group.exchange_date }}">{{ group.exchange_date | ru_date }}</time></dd></div>
+    {% if group.budget %}<div><dt>Бюджет</dt><dd>{{ group.budget | rubles }}</dd></div>{% endif %}
+  </dl>
+</header>
 
 {% if group.status == 'open' %}
-  {# ---------------------- ДО ЖЕРЕБЬЁВКИ ---------------------- #}
-  <article>
-    <header><strong>🔗 Ссылка-приглашение</strong></header>
-    <input type="text" readonly value="{{ invite_url }}" onclick="this.select()" aria-label="Ссылка-приглашение">
-    <small>Отправьте её друзьям. После жеребьёвки вступить будет нельзя.</small>
-  </article>
+  <div class="group-layout">
+    <div class="group-main">
+      <section class="invite-panel" aria-labelledby="invite-title">
+        <div class="invite-heading">
+          <div><h2 id="invite-title">Пригласить участников</h2>
+          <p>Отправьте ссылку тем, кто будет участвовать. После жеребьёвки набор закроется.</p></div>
+          <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
+        </div>
+        <div class="copy-row">
+          <input type="text" id="invite-url" readonly value="{{ invite_url }}" aria-label="Ссылка для приглашения">
+          <button type="button" class="button button-primary" data-copy="invite-url" hidden>Скопировать ссылку</button>
+        </div>
+        <p class="copy-status" role="status" data-copy-status></p>
+      </section>
 
-  <div class="grid">
-    <article>
-      <header><strong>👥 Участники ({{ members|length }})</strong></header>
-      <ul class="members">
-        {% for m in members %}<li>{{ m.display_name }}</li>{% endfor %}
-      </ul>
-    </article>
+      <section class="surface" aria-labelledby="wishes-title">
+        <h2 id="wishes-title">Мои пожелания</h2>
+        <form class="stack" method="post" action="{{ url_for('update_wishes', group_id=group.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="my-wishes" class="muted">Подскажите, какой подарок вас порадует. Это увидит ваш Санта.</label>
+          <textarea id="my-wishes" name="wishes" rows="4" maxlength="2000" placeholder="Например, люблю настолки и чай">{{ group.my_wishes }}</textarea>
+          <button type="submit" class="button button-subtle">Сохранить пожелания</button>
+        </form>
+      </section>
 
-    <article>
-      <header><strong>📝 Мои пожелания</strong></header>
-      <form method="post" action="{{ url_for('update_wishes', group_id=group.id) }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <textarea name="wishes" rows="5" maxlength="2000" placeholder="Что вас порадует?">{{ group.my_wishes }}</textarea>
-        <button type="submit" class="outline">Сохранить</button>
-      </form>
-    </article>
+      {% if is_owner %}
+        <details class="surface settings">
+          <summary>Исключения для жеребьёвки{% if exclusions %} ({{ exclusions|length }}){% endif %}</summary>
+          <p>Выберите участников, которые не должны дарить друг другу.</p>
+          {% if exclusions %}
+            <ul class="exclusions">
+              {% for e in exclusions %}
+                <li>
+                  <span>{{ e.a_name }} и {{ e.b_name }}</span>
+                  <form method="post" action="{{ url_for('delete_exclusion', group_id=group.id, exclusion_id=e.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="button button-subtle" aria-label="Убрать исключение для {{ e.a_name }} и {{ e.b_name }}">Убрать</button>
+                  </form>
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+          {% if members|length >= 2 %}
+            <form class="stack" method="post" action="{{ url_for('add_exclusion', group_id=group.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="field-grid">
+                <label>Первый участник
+                  <select name="user_a" required>
+                    {% for m in members %}<option value="{{ m.id }}">{{ m.display_name }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>Второй участник
+                  <select name="user_b" required>
+                    {% for m in members %}<option value="{{ m.id }}" {% if loop.index == 2 %}selected{% endif %}>{{ m.display_name }}</option>{% endfor %}
+                  </select>
+                </label>
+              </div>
+              <button type="submit" class="button button-subtle">Добавить исключение</button>
+            </form>
+          {% else %}
+            <p class="muted">Исключения появятся, когда в группе будет хотя бы два человека.</p>
+          {% endif %}
+        </details>
+      {% endif %}
+    </div>
+
+    <aside class="group-aside">
+      {% include "members.html" %}
+      <section class="surface draw-panel" aria-labelledby="draw-title">
+        <h2 id="draw-title">Жеребьёвка</h2>
+        {% if is_owner %}
+          {% if members|length >= min_members %}
+            <p>Запускайте, когда все в сборе. После жеребьёвки нельзя добавить участников или провести её заново.</p>
+            <form method="post" action="{{ url_for('draw', group_id=group.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="button button-primary">Провести жеребьёвку</button>
+            </form>
+          {% else %}
+            <p>Для жеребьёвки нужно минимум {{ min_members }} участника. Сейчас в группе {{ members|length }}.</p>
+            <button type="button" class="button button-primary" disabled>Провести жеребьёвку</button>
+          {% endif %}
+        {% else %}
+          <p>Когда организатор проведёт жеребьёвку, здесь появится конверт с именем получателя.</p>
+        {% endif %}
+      </section>
+    </aside>
   </div>
 
-  {% if is_owner %}
-    <article>
-      <header><strong>🚫 Исключения</strong> <small>— кто не должен дарить друг другу (в обе стороны)</small></header>
-      {% if exclusions %}
-        <ul class="exclusions">
-          {% for e in exclusions %}
-            <li>
-              {{ e.a_name }} ⇄ {{ e.b_name }}
-              <form method="post" action="{{ url_for('delete_exclusion', group_id=group.id, exclusion_id=e.id) }}" class="inline">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="outline secondary small">убрать</button>
-              </form>
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <p><small>Исключений пока нет.</small></p>
-      {% endif %}
-      {% if members|length >= 2 %}
-        <form method="post" action="{{ url_for('add_exclusion', group_id=group.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="grid">
-            <select name="user_a" required aria-label="Первый участник">
-              {% for m in members %}<option value="{{ m.id }}">{{ m.display_name }}</option>{% endfor %}
-            </select>
-            <select name="user_b" required aria-label="Второй участник">
-              {% for m in members %}<option value="{{ m.id }}" {% if loop.index == 2 %}selected{% endif %}>{{ m.display_name }}</option>{% endfor %}
-            </select>
-            <button type="submit" class="outline">Добавить исключение</button>
-          </div>
-        </form>
-      {% endif %}
-    </article>
-
-    <article class="draw-box">
-      <header><strong>🎲 Жеребьёвка</strong></header>
-      {% if members|length >= min_members %}
-        <p>Все в сборе? После жеребьёвки состав и исключения изменить будет нельзя, а повторить её — невозможно.</p>
-        <form method="post" action="{{ url_for('draw', group_id=group.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="gold">Провести жеребьёвку</button>
-        </form>
-      {% else %}
-        <p>Нужно минимум {{ min_members }} участника (сейчас {{ members|length }}).</p>
-        <button disabled class="gold">Провести жеребьёвку</button>
-      {% endif %}
-    </article>
-  {% endif %}
-
 {% else %}
-  {# ---------------------- ПОСЛЕ ЖЕРЕБЬЁВКИ ---------------------- #}
-  {% if recipient %}
-    <article class="gift">
-      <p class="gift-label">Ты даришь:</p>
-      <h2 class="gift-name">🎁 {{ recipient.display_name }}</h2>
-      <h4>Пожелания</h4>
-      {% if recipient.wishes %}
-        <p class="wishes">{{ recipient.wishes }}</p>
+  <div class="group-layout">
+    <div class="group-main">
+      {% if recipient %}
+        <details class="result">
+          <summary class="result-summary">
+            <span class="envelope envelope-result" aria-hidden="true"><span class="envelope-insert"></span><i></i></span>
+            <span class="result-prompt">
+              <span class="result-title">Ваш конверт</span>
+              <span class="result-hint">Узнайте, кому вы дарите подарок.</span>
+              <span class="result-action">
+                <span class="when-closed">Открыть конверт</span>
+                <span class="when-open">Закрыть конверт</span>
+              </span>
+            </span>
+          </summary>
+          <div class="result-letter">
+            <p class="muted">Вы дарите подарок</p>
+            <h2>{{ recipient.display_name }}</h2>
+            {% if recipient.wishes %}
+              <h3>Пожелания</h3>
+              <p class="wish-note">{{ recipient.wishes }}</p>
+            {% else %}
+              <p>Пожеланий пока нет. Можно уточнить их в чате.</p>
+            {% endif %}
+            <a href="{{ url_for('chat_recipient', group_id=group.id) }}" class="button button-primary">Анонимно написать получателю</a>
+          </div>
+        </details>
+
+        <section class="surface santa-note">
+          <div class="santa-note-content">
+            <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
+            <div>
+              <h2>Мой Тайный Санта</h2>
+              <p>Задайте вопрос или расскажите о своих пожеланиях.</p>
+            </div>
+          </div>
+          <a href="{{ url_for('chat_santa', group_id=group.id) }}" class="button button-subtle">Написать Санте</a>
+        </section>
       {% else %}
-        <p><small>Пожеланий не указано — спросите в чате!</small></p>
+        <section class="surface"><h2>Получатель не найден</h2><p>Попросите организатора проверить, что вы были в группе до жеребьёвки.</p></section>
       {% endif %}
-      {% if group.budget %}<p>💰 Бюджет: <strong>{{ group.budget }}</strong></p>{% endif %}
-
-      <div class="countdown-box">
-        {% if days_left > 0 %}
-          <p>До обмена подарками ({{ group.exchange_date | ru_date }}):</p>
-          <p id="countdown" class="countdown" data-date="{{ group.exchange_date }}">
-            {{ days_left }} {{ days_word }}
-          </p>
-        {% elif days_left == 0 %}
-          <p class="countdown">🎉 Обмен подарками — сегодня!</p>
-        {% else %}
-          <p class="countdown">🎄 Обмен подарками состоялся {{ group.exchange_date | ru_date }}</p>
-        {% endif %}
-      </div>
-    </article>
-
-    <div class="grid">
-      <a href="{{ url_for('chat_recipient', group_id=group.id) }}" role="button" class="outline">
-        💬 Написать подопечному (анонимно)
-      </a>
-      <a href="{{ url_for('chat_santa', group_id=group.id) }}" role="button" class="outline">
-        🎅 Написать своему Санте
-      </a>
     </div>
-  {% else %}
-    <article><p>Для вас пара не найдена.</p></article>
-  {% endif %}
 
-  <article>
-    <header><strong>👥 Участники ({{ members|length }})</strong></header>
-    <ul class="members">
-      {% for m in members %}<li>{{ m.display_name }}</li>{% endfor %}
-    </ul>
-  </article>
+    <aside class="group-aside">
+      {% if recipient %}
+        <section class="surface countdown-card">
+          {% if days_left > 0 %}
+            <h2>До обмена</h2>
+            <p id="countdown" class="countdown" data-date="{{ group.exchange_date }}">{{ days_left }} {{ days_word }}</p>
+          {% elif days_left == 0 %}
+            <h2>Обмен сегодня</h2>
+          {% else %}
+            <h2>Дата обмена прошла</h2>
+          {% endif %}
+        </section>
+      {% endif %}
+      {% include "members.html" %}
+    </aside>
+  </div>
 {% endif %}
 {% endblock %}
-
 {% block scripts %}
   {% if group.status == 'drawn' %}
     <script src="{{ url_for('static', filename='countdown.js') }}" defer></script>

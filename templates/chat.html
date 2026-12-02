@@ -1,41 +1,42 @@
 {% extends "base.html" %}
-{% block title %}Чат · {{ group.title }}{% endblock %}
+{% block title %}Чат в {{ group.title }}{% endblock %}
 {% block content %}
-<nav aria-label="breadcrumb">
-  <ul>
-    <li><a href="{{ url_for('index') }}">Группы</a></li>
-    <li><a href="{{ url_for('group_detail', group_id=group.id) }}">{{ group.title }}</a></li>
-    <li>Чат</li>
-  </ul>
-</nav>
-
-<article class="chat">
-  <header>
-    <hgroup>
-      <h2>{{ heading }}</h2>
-      <p>{{ hint }}</p>
-    </hgroup>
-  </header>
-
-  <div class="chat-log">
-    {% for m in messages %}
-      <div class="msg {{ 'msg-mine' if m.mine else 'msg-theirs' }}">
-        <div class="msg-meta">{{ m.author }} · {{ m.created_at | ru_dt }}</div>
-        <div class="msg-text">{{ m.text }}</div>
+<div class="chat-page">
+  <a class="back-link" href="{{ url_for('group_detail', group_id=group.id) }}">К группе «{{ group.title }}»</a>
+  <div class="chat-thread">
+    <header class="chat-heading">
+      <div>
+        <h1>{{ heading }}</h1>
+        <p class="intro">{{ hint }}</p>
       </div>
-    {% else %}
-      <p class="chat-empty">Сообщений пока нет. Начните разговор!</p>
-    {% endfor %}
+      <span class="envelope" aria-hidden="true"><i></i></span>
+    </header>
+    <nav class="chat-tabs" aria-label="Чаты группы">
+      <a href="{{ url_for('chat_santa', group_id=group.id) }}"{% if request.endpoint == 'chat_santa' %} aria-current="page"{% endif %}>Мой Санта</a>
+      <a href="{{ url_for('chat_recipient', group_id=group.id) }}"{% if request.endpoint == 'chat_recipient' %} aria-current="page"{% endif %}>Получатель подарка</a>
+    </nav>
+    <section class="chat" aria-label="Переписка">
+      <div class="chat-log" data-chat-log tabindex="0" aria-label="История сообщений">
+        {% if messages %}
+          <ol class="messages">
+            {% for m in messages %}
+              <li class="message {{ 'message-mine' if m.mine else 'message-theirs' }}">
+                <div class="message-meta"><strong>{{ m.author }}</strong> <time datetime="{{ m.created_at | replace(' ', 'T') }}">{{ m.created_at | ru_dt }}</time></div>
+                <p>{{ m.text }}</p>
+              </li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p class="chat-empty">Сообщений пока нет. Можно начать с вопроса о подарке.</p>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ action }}" class="chat-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="sr-only" for="message">Сообщение</label>
+        <input id="message" name="text" required maxlength="1000" placeholder="Напишите сообщение…" autocomplete="off">
+        <button type="submit" class="button button-primary">Отправить</button>
+      </form>
+    </section>
   </div>
-
-  <footer>
-    <form method="post" action="{{ action }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <fieldset role="group">
-        <input name="text" required maxlength="1000" placeholder="Ваше сообщение…" autocomplete="off" autofocus>
-        <button type="submit">Отправить</button>
-      </fieldset>
-    </form>
-  </footer>
-</article>
+</div>
 {% endblock %}

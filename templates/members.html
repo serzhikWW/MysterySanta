@@ -1,0 +1,11 @@
+<section class="surface member-panel" aria-labelledby="members-title">
+  <h2 id="members-title">Участники <span class="member-count">{{ members|length }}</span></h2>
+  <ul class="member-list">
+    {% for member in members %}
+      <li>
+        <span class="avatar" aria-hidden="true">{{ member.display_name[:1] | upper }}</span>
+        <span>{{ member.display_name }}{% if member.id == g.user.id %} <small class="muted">(вы)</small>{% endif %}</span>
+      </li>
+    {% endfor %}
+  </ul>
+</section>

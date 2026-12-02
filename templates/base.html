@@ -1,56 +1,77 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="same-origin">
-  <title>{% block title %}Тайный Санта{% endblock %} · Тайный Санта</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='brand.png') }}">
+  <title>{% block title %}Мои группы{% endblock %} — Тайный Санта</title>
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='fonts/fonts.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎅</text></svg>">
+  <script src="{{ url_for('static', filename='interface.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='garlands.js') }}" defer></script>
 </head>
 <body>
-  <div class="snow" aria-hidden="true">
-    <div class="snow-layer snow-1"></div>
-    <div class="snow-layer snow-2"></div>
-    <div class="snow-layer snow-3"></div>
-  </div>
-
-  <header class="container">
-    <nav>
-      <ul>
-        <li><a href="{{ url_for('index') }}" class="brand">🎅 <strong>Тайный Санта</strong></a></li>
-      </ul>
-      <ul>
-        {% if g.user %}
-          <li><a href="{{ url_for('group_new') }}">+ Группа</a></li>
-          <li class="who">{{ g.user.display_name }}</li>
-          <li>
-            <form method="post" action="{{ url_for('logout') }}" class="inline">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="outline secondary small">Выйти</button>
-            </form>
-          </li>
-        {% else %}
-          <li><a href="{{ url_for('login') }}">Вход</a></li>
-          <li><a href="{{ url_for('register') }}" role="button" class="small">Регистрация</a></li>
-        {% endif %}
-      </ul>
+  <a class="skip-link" href="#main">К содержанию</a>
+  <header class="site-header" id="top">
+    <div class="header-snow" aria-hidden="true">
+      {% for _ in range(9) %}<span>❄︎</span>{% endfor %}
+    </div>
+    <nav class="shell nav" aria-label="Основная навигация">
+      <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">✦</span>Тайный Санта</a>
+      <div class="nav-actions">
+      {% if g.user %}
+        <a class="nav-groups" href="{{ url_for('index') }}">Мои группы</a>
+        <span class="nav-name" title="{{ g.user.display_name }}">{{ g.user.display_name }}</span>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="button button-subtle">Выйти</button>
+        </form>
+      {% elif request.endpoint not in ('login', 'register', 'join') %}
+        <a class="button button-subtle" href="{{ url_for('login') }}">Войти</a>
+      {% endif %}
+        <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Тема: белый Новый год" aria-pressed="false" hidden>
+          <span aria-hidden="true">◐</span> Тема
+        </button>
+      </div>
     </nav>
   </header>
-
-  <main class="container">
+  <main class="shell main" id="main">
     {% with msgs = get_flashed_messages(with_categories=true) %}
-      {% for category, msg in msgs %}
-        <div class="flash flash-{{ category }}" role="alert">{{ msg }}</div>
-      {% endfor %}
+      {% set celebration = msgs | selectattr('0', 'in', ('celebrate-login', 'celebrate-registration')) | first | default(none) %}
+      {% if celebration %}
+        <div class="fireworks" data-celebration="{{ celebration[0] }}" aria-hidden="true"></div>
+      {% endif %}
+      {% set notices = msgs | rejectattr('0', 'equalto', 'celebrate-login') | list %}
+      {% if notices %}<div class="notices">
+        {% for category, msg in notices %}
+          <p class="notice notice-{{ 'success' if category == 'celebrate-registration' else category }}" role="{{ 'alert' if category in ('error', 'warning') else 'status' }}">{{ msg }}</p>
+        {% endfor %}
+      </div>{% endif %}
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
-
-  <footer class="container">
-    <small>❄ С наступающим! ❄</small>
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <div>
+        <span class="footer-brand">Тайный Санта</span>
+        <span class="footer-note">Студенческий проект ВШЭ</span>
+      </div>
+      <div class="footer-actions">
+        <button type="button" class="garland-toggle" data-garland-toggle aria-pressed="true" hidden>Гирлянды</button>
+        <a href="#top">Наверх <span aria-hidden="true">↑</span></a>
+      </div>
+    </div>
   </footer>
+  <div class="page-garlands" data-garlands hidden>
+    <div class="side-garland side-garland-left" data-side="left" role="group" aria-label="Левая гирлянда">
+      <canvas width="256" height="1536" aria-hidden="true"></canvas>
+    </div>
+    <div class="side-garland side-garland-right" data-side="right" role="group" aria-label="Правая гирлянда">
+      <canvas width="256" height="1536" aria-hidden="true"></canvas>
+    </div>
+  </div>
   {% block scripts %}{% endblock %}
 </body>
 </html>

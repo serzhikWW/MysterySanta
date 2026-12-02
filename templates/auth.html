@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="auth-layout">
+  <section class="auth-intro" aria-labelledby="poster-title">
+    <h2 id="poster-title">Секрет<br>под ёлкой</h2>
+    <p>Соберите компанию, вытяните имя и приготовьте подарок.</p>
+  </section>
+  <div class="auth-visual" data-tilt aria-hidden="true">
+    <div class="mail-tilt">
+      <img class="mail-art" src="{{ url_for('static', filename='midnight-envelope.webp') }}" width="1120" height="1120" alt="" fetchpriority="high">
+    </div>
+  </div>
+  <section class="auth-box" aria-labelledby="auth-title">
+    {% block auth_form %}{% endblock %}
+  </section>
+</div>
+{% endblock %}

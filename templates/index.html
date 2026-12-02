@@ -1,36 +1,60 @@
 {% extends "base.html" %}
 {% block title %}Мои группы{% endblock %}
 {% block content %}
-<hgroup>
-  <h1>Мои группы</h1>
-  <p>Создайте группу и отправьте друзьям ссылку-приглашение.</p>
-</hgroup>
-
 {% if groups %}
-  <div class="grid-cards">
+  <header class="groups-heading">
+    <h1>Мои группы</h1>
+    <div class="groups-heading-actions">
+      <img class="groups-tree" src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
+      <a href="{{ url_for('group_new') }}" class="button button-primary">Создать группу</a>
+    </div>
+  </header>
+  <ul class="group-list" aria-label="Ваши группы">
     {% for gr in groups %}
-      <article class="group-card">
-        <header>
-          <a href="{{ url_for('group_detail', group_id=gr.id) }}"><strong>{{ gr.title }}</strong></a>
-          {% if gr.status == 'drawn' %}
-            <span class="badge badge-drawn">жеребьёвка проведена</span>
-          {% else %}
-            <span class="badge badge-open">набор открыт</span>
-          {% endif %}
-        </header>
-        <p>
-          📅 {{ gr.exchange_date | ru_date }}<br>
-          {% if gr.budget %}💰 {{ gr.budget }}<br>{% endif %}
-          👥 участников: {{ gr.members }}{% if gr.is_owner %} · вы организатор{% endif %}
-        </p>
-        <a href="{{ url_for('group_detail', group_id=gr.id) }}" role="button" class="outline small">Открыть</a>
-      </article>
+      <li class="group-card">
+        <article>
+          <header class="card-top">
+            <span class="status status-{{ gr.status }}">{{ 'Жеребьёвка прошла' if gr.status == 'drawn' else 'Набор открыт' }}</span>
+            {% if gr.is_owner %}<span class="muted">Вы организатор</span>{% endif %}
+          </header>
+          <h2>{{ gr.title }}</h2>
+          <dl class="meta">
+            <div><dt>Дата обмена</dt><dd><time datetime="{{ gr.exchange_date }}">{{ gr.exchange_date | ru_date }}</time></dd></div>
+            <div><dt>Участников</dt><dd>{{ gr.members }}</dd></div>
+            {% if gr.budget %}<div><dt>Бюджет</dt><dd>{{ gr.budget | rubles }}</dd></div>{% endif %}
+          </dl>
+          <a class="button button-subtle" href="{{ url_for('group_detail', group_id=gr.id) }}" aria-label="Открыть группу «{{ gr.title }}»">Открыть группу</a>
+        </article>
+      </li>
     {% endfor %}
-  </div>
+  </ul>
 {% else %}
-  <article class="empty">
-    <p>🎄 Пока у вас нет групп.</p>
-    <a href="{{ url_for('group_new') }}" role="button">Создать первую группу</a>
-  </article>
+  <section class="dashboard-hero" aria-labelledby="groups-title">
+    <div class="dashboard-hero-content">
+      <h1 id="groups-title">Соберите компанию</h1>
+      <p>Выберите дату обмена и отправьте друзьям ссылку. Когда все соберутся, проведите жеребьёвку.</p>
+      <a href="{{ url_for('group_new') }}" class="button button-primary">Создать группу</a>
+    </div>
+    <div class="dashboard-tree" aria-hidden="true">
+      <img src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
+    </div>
+  </section>
+  <div class="dashboard-guide">
+    <section class="dashboard-invitation">
+      <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
+      <div>
+        <h2>Уже есть приглашение?</h2>
+        <p>Откройте ссылку от организатора. После вступления группа появится здесь.</p>
+      </div>
+    </section>
+    <section class="dashboard-steps">
+      <h2>Что будет после жеребьёвки</h2>
+      <ol>
+        <li>Откройте конверт с именем получателя.</li>
+        <li>Прочитайте его пожелания к подарку.</li>
+        <li>Если нужно, уточните детали в анонимном чате.</li>
+      </ol>
+    </section>
+  </div>
 {% endif %}
 {% endblock %}
