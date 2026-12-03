@@ -1,32 +1,23 @@
 {% extends "base.html" %}
 {% block title %}{{ group.title }}{% endblock %}
 {% block content %}
-<a class="back-link" href="{{ url_for('index') }}">Все группы</a>
-<header class="group-title page-title">
-  <div>
-    <span class="status status-{{ group.status }}">{{ 'Набор открыт' if group.status == 'open' else 'Жеребьёвка прошла' }}</span>
-    <h1>{{ group.title }}</h1>
-  </div>
-  <dl class="meta">
-    <div><dt>Дата обмена</dt><dd><time datetime="{{ group.exchange_date }}">{{ group.exchange_date | ru_date }}</time></dd></div>
-    {% if group.budget %}<div><dt>Бюджет</dt><dd>{{ group.budget | rubles }}</dd></div>{% endif %}
+<div class="postal-room">
+<a class="back-link" href="{{ url_for('index') }}">Мои игры</a>
+<header class="postal-room-heading">
+  <h1>{{ group.title }}</h1>
+  <dl class="postal-room-meta">
+    <div><dt class="sr-only">Дата обмена</dt><dd><span aria-hidden="true">▦</span> <time datetime="{{ group.exchange_date }}">{{ group.exchange_date | postal_date }}</time></dd></div>
+    {% if group.budget %}<div><dt class="sr-only">Бюджет</dt><dd>{{ group.budget | rubles }}</dd></div>{% endif %}
   </dl>
+  <span class="status status-{{ group.status }}">{{ 'Набор открыт' if group.status == 'open' else 'Жеребьёвка прошла' }}</span>
 </header>
 
 {% if group.status == 'open' %}
   <div class="group-layout">
     <div class="group-main">
-      <section class="invite-panel" aria-labelledby="invite-title">
-        <div class="invite-heading">
-          <div><h2 id="invite-title">Пригласить участников</h2>
-          <p>Отправьте ссылку тем, кто будет участвовать. После жеребьёвки набор закроется.</p></div>
-          <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
-        </div>
-        <div class="copy-row">
-          <input type="text" id="invite-url" readonly value="{{ invite_url }}" aria-label="Ссылка для приглашения">
-          <button type="button" class="button button-primary" data-copy="invite-url" hidden>Скопировать ссылку</button>
-        </div>
-        <p class="copy-status" role="status" data-copy-status></p>
+      <section class="postal-envelope-stage" aria-labelledby="stage-title">
+        <img src="{{ url_for('static', filename='postal-envelope.webp') }}" alt="">
+        <h2 id="stage-title">Ждём жеребьёвку</h2>
       </section>
 
       <section class="surface" aria-labelledby="wishes-title">
@@ -35,10 +26,21 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label for="my-wishes" class="muted">Подскажите, какой подарок вас порадует. Это увидит ваш Санта.</label>
           <textarea id="my-wishes" name="wishes" rows="4" maxlength="2000" placeholder="Например, люблю настолки и чай">{{ group.my_wishes }}</textarea>
-          <button type="submit" class="button button-subtle">Сохранить пожелания</button>
+          <button type="submit" class="button button-primary">Сохранить пожелания</button>
         </form>
       </section>
-
+    </div>
+    <aside class="group-aside">
+      {% include "members.html" %}
+      <section class="surface" aria-labelledby="invite-title">
+        <h2 id="invite-title">Пригласить участников</h2>
+        <p>Отправьте ссылку тем, кто будет участвовать. После жеребьёвки набор закроется.</p>
+        <div class="copy-row">
+          <input type="text" id="invite-url" readonly value="{{ invite_url }}" aria-label="Ссылка для приглашения">
+          <button type="button" class="button button-primary" data-copy="invite-url" hidden>Скопировать ссылку</button>
+        </div>
+        <p class="copy-status" role="status" data-copy-status></p>
+      </section>
       {% if is_owner %}
         <details class="surface settings">
           <summary>Исключения для жеребьёвки{% if exclusions %} ({{ exclusions|length }}){% endif %}</summary>
@@ -74,14 +76,10 @@
               <button type="submit" class="button button-subtle">Добавить исключение</button>
             </form>
           {% else %}
-            <p class="muted">Исключения появятся, когда в группе будет хотя бы два человека.</p>
+            <p class="muted">Исключения появятся, когда в игре будет хотя бы два человека.</p>
           {% endif %}
         </details>
       {% endif %}
-    </div>
-
-    <aside class="group-aside">
-      {% include "members.html" %}
       <section class="surface draw-panel" aria-labelledby="draw-title">
         <h2 id="draw-title">Жеребьёвка</h2>
         {% if is_owner %}
@@ -92,7 +90,7 @@
               <button type="submit" class="button button-primary">Провести жеребьёвку</button>
             </form>
           {% else %}
-            <p>Для жеребьёвки нужно минимум {{ min_members }} участника. Сейчас в группе {{ members|length }}.</p>
+            <p>Для жеребьёвки нужно минимум {{ min_members }} участника. Сейчас в игре {{ members|length }}.</p>
             <button type="button" class="button button-primary" disabled>Провести жеребьёвку</button>
           {% endif %}
         {% else %}
@@ -106,43 +104,40 @@
   <div class="group-layout">
     <div class="group-main">
       {% if recipient %}
-        <details class="result">
-          <summary class="result-summary">
-            <span class="envelope envelope-result" aria-hidden="true"><span class="envelope-insert"></span><i></i></span>
-            <span class="result-prompt">
-              <span class="result-title">Ваш конверт</span>
-              <span class="result-hint">Узнайте, кому вы дарите подарок.</span>
-              <span class="result-action">
-                <span class="when-closed">Открыть конверт</span>
-                <span class="when-open">Закрыть конверт</span>
-              </span>
-            </span>
+        <details class="postal-result">
+          <summary class="postal-result-trigger">
+            <img class="postal-result-sealed" src="{{ url_for('static', filename='postal-envelope.webp') }}" alt="">
+            <span class="button button-primary postal-when-closed">Открыть конверт</span>
+            <span class="button button-subtle postal-when-open">Закрыть конверт</span>
           </summary>
-          <div class="result-letter">
-            <p class="muted">Вы дарите подарок</p>
-            <h2>{{ recipient.display_name }}</h2>
+          <div class="postal-result-content">
+          <div class="postal-open-envelope">
+            <img src="{{ url_for('static', filename='postal-envelope-open.webp') }}" alt="">
+            <div class="postal-paper postal-recipient">
+              <p>Ваш получатель</p>
+              <h2{% if recipient.display_name|length > 24 %} class="postal-recipient-long"{% elif recipient.display_name|length > 10 %} class="postal-recipient-medium"{% endif %}>{{ recipient.display_name }}</h2>
+            </div>
+            <img class="postal-envelope-front" src="{{ url_for('static', filename='postal-envelope-open.webp') }}" alt="">
+          </div>
+          <section class="postal-paper postal-result-letter">
             {% if recipient.wishes %}
-              <h3>Пожелания</h3>
+              <h2>Пожелания получателя</h2>
               <p class="wish-note">{{ recipient.wishes }}</p>
             {% else %}
               <p>Пожеланий пока нет. Можно уточнить их в чате.</p>
             {% endif %}
-            <a href="{{ url_for('chat_recipient', group_id=group.id) }}" class="button button-primary">Анонимно написать получателю</a>
+            <a href="{{ url_for('chat_recipient', group_id=group.id) }}" class="button button-primary">Написать получателю</a>
+            <a href="{{ url_for('chat_santa', group_id=group.id) }}" class="button button-subtle">Написать моему Санте</a>
+          </section>
           </div>
         </details>
 
         <section class="surface santa-note">
-          <div class="santa-note-content">
-            <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
-            <div>
-              <h2>Мой Тайный Санта</h2>
-              <p>Задайте вопрос или расскажите о своих пожеланиях.</p>
-            </div>
-          </div>
+          <h2>Мой Тайный Санта</h2>
           <a href="{{ url_for('chat_santa', group_id=group.id) }}" class="button button-subtle">Написать Санте</a>
         </section>
       {% else %}
-        <section class="surface"><h2>Получатель не найден</h2><p>Попросите организатора проверить, что вы были в группе до жеребьёвки.</p></section>
+        <section class="surface"><h2>Получатель не найден</h2><p>Попросите организатора проверить, что вы были в игре до жеребьёвки.</p></section>
       {% endif %}
     </div>
 
@@ -163,6 +158,7 @@
     </aside>
   </div>
 {% endif %}
+</div>
 {% endblock %}
 {% block scripts %}
   {% if group.status == 'drawn' %}

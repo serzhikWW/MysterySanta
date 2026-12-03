@@ -1,37 +1,33 @@
 {% extends "base.html" %}
+{% from "postcard.html" import postcard %}
 {% block title %}Приглашение в {{ group.title }}{% endblock %}
 {% block content %}
-<div class="narrow invitation">
-  <header class="invitation-header">
-    <span class="envelope" aria-hidden="true"><i></i></span>
-    <p class="invited-by">Вас приглашает {{ group.owner_name }}</p>
-    <h1>{{ group.title }}</h1>
-  </header>
-  <section class="surface">
-    <dl class="meta">
-      <div><dt>Дата обмена</dt><dd><time datetime="{{ group.exchange_date }}">{{ group.exchange_date | ru_date }}</time></dd></div>
-      {% if group.budget %}<div><dt>Бюджет</dt><dd>{{ group.budget | rubles }}</dd></div>{% endif %}
-    </dl>
-    {% if not g.user %}
-      {% if group.status == 'open' %}
-        <p class="invite-access-note">Войдите или создайте аккаунт, чтобы вступить в группу.</p>
-        <div class="invite-actions">
-          <a href="{{ url_for('login') }}" class="button button-primary">Войти</a>
-          <a href="{{ url_for('register') }}" class="button button-subtle">Создать аккаунт</a>
-        </div>
-      {% else %}
-        <p class="invite-access-note">Жеребьёвка уже прошла. Если вы участвуете в обмене, войдите, чтобы открыть свой конверт.</p>
-        <a href="{{ url_for('login') }}" class="button button-primary">Войти</a>
+<div class="postal-narrow postal-invitation">
+  {% if g.user %}<a class="back-link" href="{{ url_for('index') }}">Мои игры</a>{% endif %}
+  {{ postcard(group, preview=true) }}
+
+  {% if group.status == 'drawn' %}
+    <section class="surface postal-invite-actions">
+      <h2>Жеребьёвка прошла</h2>
+      <p>Набор закрыт.</p>
+      {% if not g.user %}
+        <a href="{{ url_for('login', invite=request.view_args.invite_token) }}" class="button button-primary">Войти в свой аккаунт</a>
       {% endif %}
-    {% else %}
-      <form class="stack" method="post" action="{{ url_for('join', invite_token=request.view_args.invite_token) }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label>Ваши пожелания <span class="optional">(по желанию)</span>
-          <textarea name="wishes" rows="4" maxlength="2000" placeholder="Подскажите Санте, какой подарок вас порадует">{{ wishes }}</textarea>
-        </label>
-        <button type="submit" class="button button-primary">Вступить в группу</button>
-      </form>
-    {% endif %}
-  </section>
+    </section>
+  {% elif g.user %}
+    <form class="surface stack" method="post" action="{{ url_for('join', invite_token=request.view_args.invite_token) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Мои пожелания <span class="optional">(по желанию)</span>
+        <textarea name="wishes" rows="3" maxlength="2000" placeholder="Какой подарок вас порадует?">{{ wishes }}</textarea>
+      </label>
+      <button type="submit" class="button button-primary">Я участвую</button>
+    </form>
+  {% else %}
+    <section class="surface postal-invite-actions">
+      <p>Войдите или создайте аккаунт, чтобы принять приглашение.</p>
+      <a href="{{ url_for('register', invite=request.view_args.invite_token) }}" class="button button-primary">Я участвую</a>
+      <a href="{{ url_for('login', invite=request.view_args.invite_token) }}">Уже есть аккаунт? Войти</a>
+    </section>
+  {% endif %}
 </div>
 {% endblock %}

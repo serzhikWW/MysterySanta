@@ -1,60 +1,51 @@
 {% extends "base.html" %}
-{% block title %}Мои группы{% endblock %}
+{% block title %}Мои игры{% endblock %}
 {% block content %}
-{% if groups %}
-  <header class="groups-heading">
-    <h1>Мои группы</h1>
-    <div class="groups-heading-actions">
-      <img class="groups-tree" src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
-      <a href="{{ url_for('group_new') }}" class="button button-primary">Создать группу</a>
-    </div>
+<div class="postal-dashboard">
+  <header class="postal-dashboard-header">
+    <h1>Мои игры</h1>
+    <a href="{{ url_for('group_new') }}" class="button button-primary">Создать игру</a>
   </header>
-  <ul class="group-list" aria-label="Ваши группы">
-    {% for gr in groups %}
-      <li class="group-card">
-        <article>
-          <header class="card-top">
-            <span class="status status-{{ gr.status }}">{{ 'Жеребьёвка прошла' if gr.status == 'drawn' else 'Набор открыт' }}</span>
-            {% if gr.is_owner %}<span class="muted">Вы организатор</span>{% endif %}
-          </header>
-          <h2>{{ gr.title }}</h2>
-          <dl class="meta">
-            <div><dt>Дата обмена</dt><dd><time datetime="{{ gr.exchange_date }}">{{ gr.exchange_date | ru_date }}</time></dd></div>
-            <div><dt>Участников</dt><dd>{{ gr.members }}</dd></div>
-            {% if gr.budget %}<div><dt>Бюджет</dt><dd>{{ gr.budget | rubles }}</dd></div>{% endif %}
-          </dl>
-          <a class="button button-subtle" href="{{ url_for('group_detail', group_id=gr.id) }}" aria-label="Открыть группу «{{ gr.title }}»">Открыть группу</a>
-        </article>
-      </li>
-    {% endfor %}
-  </ul>
-{% else %}
-  <section class="dashboard-hero" aria-labelledby="groups-title">
-    <div class="dashboard-hero-content">
-      <h1 id="groups-title">Соберите компанию</h1>
-      <p>Выберите дату обмена и отправьте друзьям ссылку. Когда все соберутся, проведите жеребьёвку.</p>
-      <a href="{{ url_for('group_new') }}" class="button button-primary">Создать группу</a>
-    </div>
-    <div class="dashboard-tree" aria-hidden="true">
-      <img src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
-    </div>
-  </section>
-  <div class="dashboard-guide">
-    <section class="dashboard-invitation">
-      <span class="envelope envelope-small" aria-hidden="true"><i></i></span>
-      <div>
-        <h2>Уже есть приглашение?</h2>
-        <p>Откройте ссылку от организатора. После вступления группа появится здесь.</p>
+
+  <details class="postal-join-panel" {% if invite_error %}open{% endif %}>
+    <summary class="button button-subtle" id="paste-title">Присоединиться по ссылке</summary>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="postal-input-row">
+        <label class="sr-only" for="paste-invite">Ссылка-приглашение</label>
+        <input id="paste-invite" name="invite_url" type="text" inputmode="url"
+               value="{{ invite_value }}" maxlength="512" placeholder="Вставьте ссылку от организатора"
+               autocomplete="off" autocapitalize="off" spellcheck="false" required
+               {% if invite_error %}aria-invalid="true" aria-describedby="paste-error" autofocus{% endif %}>
+        <button type="submit" class="button button-subtle">Открыть приглашение</button>
       </div>
-    </section>
-    <section class="dashboard-steps">
-      <h2>Что будет после жеребьёвки</h2>
-      <ol>
-        <li>Откройте конверт с именем получателя.</li>
-        <li>Прочитайте его пожелания к подарку.</li>
-        <li>Если нужно, уточните детали в анонимном чате.</li>
-      </ol>
-    </section>
-  </div>
-{% endif %}
+      {% if invite_error %}<p class="postal-inline-error" id="paste-error" role="alert">{{ invite_error }}</p>{% endif %}
+    </form>
+  </details>
+
+  {% if groups %}
+    <ul class="postal-game-list" aria-label="Ваши игры">
+      {% for gr in groups %}
+        <li class="postal-paper postal-game-card">
+          <div class="postal-game-info">
+            <span class="status status-{{ gr.status }}">{{ 'Жеребьёвка прошла' if gr.status == 'drawn' else 'Набор открыт' }}</span>
+            <h2>{{ gr.title }}</h2>
+            <p class="postal-game-meta">
+              <time datetime="{{ gr.exchange_date }}">{{ gr.exchange_date | postal_date }}</time>
+              {% if gr.budget %}<span>{{ gr.budget | rubles }}</span>{% endif %}
+            </p>
+            <p class="postal-game-role">Участники: {{ gr.members }}{% if gr.is_owner %} · Вы организатор{% endif %}</p>
+            <a class="button button-primary" href="{{ url_for('group_detail', group_id=gr.id) }}">
+              {{ 'Посмотреть результат' if gr.status == 'drawn' else 'Перейти в игру' }}
+            </a>
+          </div>
+          <img class="postal-card-art" src="{{ url_for('static', filename='postal-envelope.webp') }}" alt="">
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="postal-empty">Здесь появятся игры, которые вы создадите или к которым присоединитесь.</p>
+  {% endif %}
+  <img class="postal-tree" src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">
+</div>
 {% endblock %}

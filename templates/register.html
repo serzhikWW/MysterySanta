@@ -1,17 +1,16 @@
 {% extends "auth.html" %}
 {% block title %}Регистрация{% endblock %}
+{% block auth_heading %}<h1>Создать аккаунт</h1>{% endblock %}
 {% block auth_form %}
-  <h1 id="auth-title">Создать аккаунт</h1>
-  <p class="intro">Имя увидят участники, а логин пригодится при следующем входе.</p>
-  <form class="stack" method="post" action="{{ url_for('register') }}">
+  <form class="stack" method="post" action="{{ url_for('register', invite=invite_token) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Имя в игре
+      <input name="display_name" value="{{ form.display_name }}" required maxlength="50" autocomplete="nickname">
+    </label>
     <label>Логин
       <input name="username" value="{{ form.username }}" required minlength="3" maxlength="30"
              pattern="[A-Za-z0-9_]{3,30}" autocomplete="username" autocapitalize="none" aria-describedby="login-hint">
       <small id="login-hint">3–30 символов: латиница, цифры и «_».</small>
-    </label>
-    <label>Имя в игре
-      <input name="display_name" value="{{ form.display_name }}" required maxlength="50" autocomplete="nickname">
     </label>
     <label>Пароль
       <input type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint">
@@ -22,5 +21,5 @@
     </label>
     <button type="submit" class="button button-primary">Создать аккаунт</button>
   </form>
-  <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login') }}">Войти</a></p>
+  <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login', invite=invite_token) }}">Войти</a></p>
 {% endblock %}

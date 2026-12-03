@@ -5,24 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="same-origin">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='brand.png') }}">
-  <title>{% block title %}Мои группы{% endblock %} — Тайный Санта</title>
+  <title>{% block title %}Мои игры{% endblock %} — Тайный Санта</title>
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts/fonts.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='postal.css') }}">
   <script src="{{ url_for('static', filename='interface.js') }}" defer></script>
   <script src="{{ url_for('static', filename='garlands.js') }}" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">К содержанию</a>
   <header class="site-header" id="top">
-    <div class="header-snow" aria-hidden="true">
-      {% for _ in range(9) %}<span>❄︎</span>{% endfor %}
-    </div>
     <nav class="shell nav" aria-label="Основная навигация">
-      <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">✦</span>Тайный Санта</a>
+      <a class="brand" href="{{ url_for('index') }}"><span class="postal-brand-mark" aria-hidden="true"></span>Тайный Санта</a>
       <div class="nav-actions">
       {% if g.user %}
-        <a class="nav-groups" href="{{ url_for('index') }}">Мои группы</a>
+        <a class="nav-groups" href="{{ url_for('index') }}">Мои игры</a>
         <span class="nav-name" title="{{ g.user.display_name }}">{{ g.user.display_name }}</span>
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -32,7 +30,7 @@
         <a class="button button-subtle" href="{{ url_for('login') }}">Войти</a>
       {% endif %}
         <button type="button" class="button theme-toggle" data-theme-toggle aria-label="Тема: белый Новый год" aria-pressed="false" hidden>
-          <span aria-hidden="true">◐</span> Тема
+          <span aria-hidden="true">☾</span>
         </button>
       </div>
     </nav>

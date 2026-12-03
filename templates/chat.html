@@ -2,16 +2,16 @@
 {% block title %}Чат в {{ group.title }}{% endblock %}
 {% block content %}
 <div class="chat-page">
-  <a class="back-link" href="{{ url_for('group_detail', group_id=group.id) }}">К группе «{{ group.title }}»</a>
+  <a class="back-link" href="{{ url_for('group_detail', group_id=group.id) }}">К игре «{{ group.title }}»</a>
   <div class="chat-thread">
     <header class="chat-heading">
       <div>
         <h1>{{ heading }}</h1>
         <p class="intro">{{ hint }}</p>
       </div>
-      <span class="envelope" aria-hidden="true"><i></i></span>
+      <img class="postal-chat-art" src="{{ url_for('static', filename='postal-envelope.webp') }}" alt="">
     </header>
-    <nav class="chat-tabs" aria-label="Чаты группы">
+    <nav class="chat-tabs" aria-label="Чаты игры">
       <a href="{{ url_for('chat_santa', group_id=group.id) }}"{% if request.endpoint == 'chat_santa' %} aria-current="page"{% endif %}>Мой Санта</a>
       <a href="{{ url_for('chat_recipient', group_id=group.id) }}"{% if request.endpoint == 'chat_recipient' %} aria-current="page"{% endif %}>Получатель подарка</a>
     </nav>

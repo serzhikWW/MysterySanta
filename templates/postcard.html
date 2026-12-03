@@ -1,0 +1,15 @@
+{% macro postcard(game, preview=false) %}
+  <section class="postal-paper postcard">
+    <div class="postage" aria-hidden="true">
+      <span class="postage-mark"><span>✦</span>{{ game.exchange_date | ru_date }}</span>
+      <span class="postage-stamp"><i></i></span>
+    </div>
+    <p>{{ 'Приглашение в игру' if preview else 'Вас пригласили в игру' }}</p>
+    {% if preview %}<h1>{{ game.title }}</h1>{% else %}<h2>{{ game.title }}</h2>{% endif %}
+    <dl class="postcard-details">
+      <div><dt>Организатор</dt><dd>{{ game.owner_name }}</dd></div>
+      <div><dt>Дата обмена</dt><dd><time datetime="{{ game.exchange_date }}">{{ game.exchange_date | postal_date }}</time></dd></div>
+      {% if game.budget %}<div><dt>Бюджет</dt><dd>{{ game.budget | rubles }}</dd></div>{% endif %}
+    </dl>
+  </section>
+{% endmacro %}

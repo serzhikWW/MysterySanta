@@ -6,6 +6,7 @@ import re
 import secrets
 from datetime import date, datetime
 from functools import wraps
+from urllib.parse import urlsplit
 
 import psycopg
 from dotenv import load_dotenv
@@ -129,6 +130,18 @@ def ru_date(value):
         return value
 
 
+@app.template_filter("postal_date")
+def postal_date(value):
+    months = ("января", "февраля", "марта", "апреля", "мая", "июня",
+              "июля", "августа", "сентября", "октября", "ноября", "декабря")
+    try:
+        day = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return value
+    year = f" {day.year}" if day.year != date.today().year else ""
+    return f"{day.day} {months[day.month - 1]}{year}"
+
+
 @app.template_filter("ru_dt")
 def ru_dt(value):
     try:
@@ -169,11 +182,43 @@ def login_user(user_id):
         session["pending_invite"] = pending
 
 
-def redirect_after_auth():
-    token = session.pop("pending_invite", None)
-    if token and INVITE_RE.match(token):
-        return redirect(url_for("join", invite_token=token))
+def redirect_after_auth(invite_token=None):
+    session.pop("pending_invite", None)
+    if invite_token:
+        return redirect(url_for("join", invite_token=invite_token))
     return redirect(url_for("index"))
+
+
+def load_invitation(token):
+    if not token or not INVITE_RE.fullmatch(token):
+        return None
+    return query_one(
+        """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
+                  u.display_name AS owner_name
+             FROM "groups" gr JOIN users u ON u.id = gr.owner_id
+            WHERE gr.invite_token = %s""",
+        (token,),
+    )
+
+
+def auth_invitation():
+    token = request.args.get("invite") or session.get("pending_invite")
+    invitation = load_invitation(token)
+    return (token, invitation) if invitation else (None, None)
+
+
+def pasted_invite_token(value):
+    try:
+        candidate = urlsplit(value)
+        origin = urlsplit(request.host_url)
+    except ValueError:
+        return None
+    prefix = url_for("join", invite_token="")
+    if (candidate.scheme != origin.scheme or candidate.netloc.lower() != origin.netloc.lower()
+            or candidate.query or candidate.fragment or not candidate.path.startswith(prefix)):
+        return None
+    token = candidate.path[len(prefix):]
+    return token if INVITE_RE.fullmatch(token) else None
 
 
 def load_group_for_member(group_id):
@@ -224,8 +269,9 @@ def build_cycle(member_ids, excluded_pairs, attempts=DRAW_ATTEMPTS):
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    invite_token, invitation = auth_invitation()
     if g.user:
-        return redirect_after_auth()
+        return redirect_after_auth(invite_token)
     form = {"username": "", "display_name": ""}
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -255,16 +301,18 @@ def register():
             else:
                 login_user(cur.fetchone()["id"])
                 flash(f"Добро пожаловать, {display_name}!", "celebrate-registration")
-                return redirect_after_auth()
+                return redirect_after_auth(invite_token)
         for e in errors:
             flash(e, "error")
-    return render_template("register.html", form=form)
+    return render_template("register.html", form=form, invitation=invitation,
+                           invite_token=invite_token)
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    invite_token, invitation = auth_invitation()
     if g.user:
-        return redirect_after_auth()
+        return redirect_after_auth(invite_token)
     username = ""
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -276,9 +324,10 @@ def login():
         if user and ok:
             login_user(user["id"])
             flash("", "celebrate-login")
-            return redirect_after_auth()
+            return redirect_after_auth(invite_token)
         flash("Неверный логин или пароль.", "error")
-    return render_template("login.html", username=username)
+    return render_template("login.html", username=username, invitation=invitation,
+                           invite_token=invite_token)
 
 
 @app.route("/logout", methods=["POST"])
@@ -292,9 +341,18 @@ def logout():
 # Группы
 # --------------------------------------------------------------------------- #
 
-@app.route("/")
+@app.route("/", methods=["GET", "POST"])
 @login_required
 def index():
+    invite_value = ""
+    invite_error = None
+    if request.method == "POST":
+        invite_value = request.form.get("invite_url", "").strip()
+        token = pasted_invite_token(invite_value) if len(invite_value) <= 512 else None
+        if token and load_invitation(token):
+            return redirect(url_for("join", invite_token=token))
+        invite_error = ("Приглашение не найдено. Проверьте ссылку у организатора." if token else
+                        "Вставьте полную ссылку-приглашение с сайта «Тайный Санта».")
     groups = query_all(
         """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
                   gr.owner_id = %s AS is_owner,
@@ -305,7 +363,8 @@ def index():
             ORDER BY gr.exchange_date, gr.id""",
         (g.user["id"], g.user["id"]),
     )
-    return render_template("index.html", groups=groups)
+    return render_template("index.html", groups=groups, invite_value=invite_value,
+                           invite_error=invite_error), 422 if invite_error else 200
 
 
 @app.route("/groups/new", methods=["GET", "POST"])
@@ -342,7 +401,7 @@ def group_new():
                     "INSERT INTO memberships (group_id, user_id, wishes) VALUES (%s, %s, %s)",
                     (group_id, g.user["id"], form["wishes"]),
                 )
-            flash("Группа создана! Отправьте друзьям ссылку-приглашение.", "success")
+            flash("Игра создана! Отправьте друзьям ссылку-приглашение.", "success")
             return redirect(url_for("group_detail", group_id=group_id))
         for e in errors:
             flash(e, "error")
@@ -351,15 +410,7 @@ def group_new():
 
 @app.route("/join/<invite_token>", methods=["GET", "POST"])
 def join(invite_token):
-    if not INVITE_RE.match(invite_token):
-        abort(404)
-    group = query_one(
-        """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
-                  u.display_name AS owner_name
-             FROM "groups" gr JOIN users u ON u.id = gr.owner_id
-            WHERE gr.invite_token = %s""",
-        (invite_token,),
-    )
+    group = load_invitation(invite_token)
     if group is None:
         abort(404)
 
@@ -374,8 +425,7 @@ def join(invite_token):
         return redirect(url_for("group_detail", group_id=group["id"]))
 
     if group["status"] != "open":
-        flash("Жеребьёвка в этой группе уже проведена — вступить нельзя.", "warning")
-        return redirect(url_for("index"))
+        return render_template("join.html", group=group, wishes="")
 
     wishes = ""
     if request.method == "POST":
@@ -396,8 +446,7 @@ def join(invite_token):
             except psycopg.errors.UniqueViolation:
                 return redirect(url_for("group_detail", group_id=group["id"]))
             if cur.rowcount == 0:
-                flash("Жеребьёвка уже проведена — вступить нельзя.", "warning")
-                return redirect(url_for("index"))
+                return redirect(url_for("join", invite_token=invite_token))
             flash(f"Вы в игре «{group['title']}»! 🎁", "success")
             return redirect(url_for("group_detail", group_id=group["id"]))
     return render_template("join.html", group=group, wishes=wishes)

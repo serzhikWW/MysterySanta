@@ -4,6 +4,6 @@
 <section class="narrow surface error-page">
   <p class="muted">Ошибка {{ code }}</p>
   <h1>{{ message }}</h1>
-  <a href="{{ url_for('index') }}" class="button button-primary">{{ 'К моим группам' if g.user else 'На страницу входа' }}</a>
+  <a href="{{ url_for('index') }}" class="button button-primary">{{ 'К моим играм' if g.user else 'На страницу входа' }}</a>
 </section>
 {% endblock %}

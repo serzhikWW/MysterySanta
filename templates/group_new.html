@@ -1,16 +1,16 @@
 {% extends "base.html" %}
-{% block title %}Новая группа{% endblock %}
+{% block title %}Новая игра{% endblock %}
 {% block content %}
 <div class="setup-page">
-  <a class="back-link" href="{{ url_for('index') }}">Все группы</a>
+  <a class="back-link" href="{{ url_for('index') }}">Мои игры</a>
   <div class="setup-layout">
     <header class="page-title">
-      <h1>Новая группа</h1>
+      <h1>Новая игра</h1>
       <p class="intro">Укажите дату обмена. После создания получите ссылку для участников.</p>
     </header>
     <form class="surface stack" method="post" action="{{ url_for('group_new') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>Название группы
+      <label>Название игры
         <input name="title" value="{{ form.title }}" required maxlength="100" placeholder="Например, Тайный Санта ВШЭ">
       </label>
       <div class="field-grid">
@@ -31,7 +31,7 @@
         <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вас порадует?">{{ form.wishes }}</textarea>
         <small>Вы тоже участвуете. Пожелания увидит ваш Санта.</small>
       </label>
-      <button type="submit" class="button button-primary">Создать группу</button>
+      <button type="submit" class="button button-primary">Создать игру</button>
     </form>
     <figure class="setup-art" aria-hidden="true">
       <img src="{{ url_for('static', filename='paper-tree.webp') }}" width="720" height="900" alt="">

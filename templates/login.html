@@ -1,9 +1,8 @@
 {% extends "auth.html" %}
 {% block title %}Вход{% endblock %}
+{% block auth_heading %}<h1>Войти</h1>{% endblock %}
 {% block auth_form %}
-  <h1 id="auth-title">Войти</h1>
-  <p class="intro">Войдите, чтобы открыть свои группы или принять приглашение.</p>
-  <form class="stack" method="post" action="{{ url_for('login') }}">
+  <form class="stack" method="post" action="{{ url_for('login', invite=invite_token) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Логин
       <input name="username" value="{{ username }}" required autocomplete="username" autocapitalize="none">
@@ -13,5 +12,5 @@
     </label>
     <button type="submit" class="button button-primary">Войти</button>
   </form>
-  <p class="auth-switch">Первый раз? <a href="{{ url_for('register') }}">Создать аккаунт</a></p>
+  <p class="auth-switch">Первый раз? <a href="{{ url_for('register', invite=invite_token) }}">Создать аккаунт</a></p>
 {% endblock %}
