@@ -835,11 +835,9 @@ textarea { resize: vertical; }
   border-radius: 50%;
   opacity: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .fireworks { animation: firework-backdrop 2450ms ease-out both; }
-  .firework-spark { animation: firework-spark 1380ms ease-out var(--burst-delay) both; }
-  .firework::before { animation: firework-ring 690ms ease-out var(--burst-delay) both; }
-}
+.fireworks { animation: firework-backdrop 2450ms ease-out both; }
+.fireworks .firework-spark { animation: firework-spark 1380ms ease-out var(--burst-delay) both; }
+.fireworks .firework::before { animation: firework-ring 690ms ease-out var(--burst-delay) both; }
 @keyframes firework-spark {
   0% { opacity: 0; transform: rotate(var(--angle)) translateX(8px) scale(.45); }
   20% { opacity: 1; transform: rotate(var(--angle)) translateX(calc(var(--distance) * .48)); }
@@ -854,13 +852,6 @@ textarea { resize: vertical; }
 @keyframes firework-backdrop {
   0%, 100% { background: transparent; }
   14%, 62% { background: rgb(8 25 34 / .42); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fireworks { background: rgb(8 25 34 / .14); }
-  .firework-spark {
-    transform: rotate(var(--angle)) translateX(calc(var(--distance) * .64));
-    opacity: .9;
-  }
 }
 
 .chat-page { max-width: 55rem; margin-inline: auto; }
