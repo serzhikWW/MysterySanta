@@ -1,12 +1,16 @@
-"""Тайный Санта — Flask + SQLite (без ORM)."""
+"""Тайный Санта — Flask + PostgreSQL (без ORM)."""
 
 import os
 import random
 import re
 import secrets
-import sqlite3
 from datetime import date, datetime
 from functools import wraps
+
+import psycopg
+from dotenv import load_dotenv
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
 
 from flask import (
     Flask, abort, flash, g, redirect, render_template, request, session, url_for,
@@ -17,10 +21,26 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+load_dotenv(os.path.join(BASE_DIR, ".env"), interpolate=False, encoding="utf-8-sig")
+
+
+def database_url():
+    if os.environ.get("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    if os.environ.get("POSTGRES_PASSWORD"):
+        return make_conninfo(
+            dbname=os.environ.get("PGDATABASE", "santa"),
+            host=os.environ.get("PGHOST", "127.0.0.1"),
+            user=os.environ.get("PGUSER", "santa"),
+            password=os.environ.get("PGPASSWORD") or os.environ["POSTGRES_PASSWORD"],
+        )
+    return make_conninfo(dbname=os.environ.get("PGDATABASE", "santa"))
+
+
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-insecure-key-change-me"),
-    DATABASE=os.environ.get("DATABASE_PATH", os.path.join(BASE_DIR, "santa.db")),
+    DATABASE_URL=database_url(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
@@ -54,12 +74,7 @@ _DUMMY_HASH = generate_password_hash("dummy-password-for-timing")
 
 def get_db():
     if "db" not in g:
-        # isolation_level=None — автокоммит; многошаговые операции
-        # оборачиваем в явные BEGIN IMMEDIATE / COMMIT.
-        conn = sqlite3.connect(app.config["DATABASE"], isolation_level=None, timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        g.db = conn
+        g.db = psycopg.connect(app.config["DATABASE_URL"], autocommit=True, row_factory=dict_row)
     return g.db
 
 
@@ -73,11 +88,9 @@ def close_db(_exc):
 def init_db():
     with open(os.path.join(BASE_DIR, "schema.sql"), encoding="utf-8") as f:
         schema = f.read()
-    conn = sqlite3.connect(app.config["DATABASE"])
-    try:
-        conn.executescript(schema)
-    finally:
-        conn.close()
+    with psycopg.connect(app.config["DATABASE_URL"]) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(190328471)")
+        conn.execute(schema)
 
 
 def query_one(sql, params=()):
@@ -86,21 +99,6 @@ def query_one(sql, params=()):
 
 def query_all(sql, params=()):
     return get_db().execute(sql, params).fetchall()
-
-
-class Transaction:
-    """with Transaction(db): ... — BEGIN IMMEDIATE, COMMIT или ROLLBACK."""
-
-    def __init__(self, db):
-        self.db = db
-
-    def __enter__(self):
-        self.db.execute("BEGIN IMMEDIATE")
-        return self.db
-
-    def __exit__(self, exc_type, _exc, _tb):
-        self.db.execute("ROLLBACK" if exc_type else "COMMIT")
-        return False
 
 
 # --------------------------------------------------------------------------- #
@@ -145,7 +143,7 @@ def load_user():
     uid = session.get("user_id")
     if uid is not None:
         g.user = query_one(
-            "SELECT id, username, display_name FROM users WHERE id = ?", (uid,)
+            "SELECT id, username, display_name FROM users WHERE id = %s", (uid,)
         )
         if g.user is None:
             session.clear()
@@ -183,8 +181,8 @@ def load_group_for_member(group_id):
     group = query_one(
         """SELECT gr.*, m.wishes AS my_wishes
              FROM "groups" gr
-             JOIN memberships m ON m.group_id = gr.id AND m.user_id = ?
-            WHERE gr.id = ?""",
+             JOIN memberships m ON m.group_id = gr.id AND m.user_id = %s
+            WHERE gr.id = %s""",
         (g.user["id"], group_id),
     )
     if group is None:
@@ -249,13 +247,13 @@ def register():
         if not errors:
             try:
                 cur = get_db().execute(
-                    "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
+                    "INSERT INTO users (username, display_name, password_hash) VALUES (%s, %s, %s) RETURNING id",
                     (username, display_name, generate_password_hash(password)),
                 )
-            except sqlite3.IntegrityError:
+            except psycopg.errors.UniqueViolation:
                 errors.append("Такой логин уже занят.")
             else:
-                login_user(cur.lastrowid)
+                login_user(cur.fetchone()["id"])
                 flash(f"Добро пожаловать, {display_name}!", "celebrate-registration")
                 return redirect_after_auth()
         for e in errors:
@@ -272,7 +270,7 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         user = query_one(
-            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
+            "SELECT id, password_hash FROM users WHERE lower(username COLLATE \"C\") = lower(%s COLLATE \"C\")", (username,)
         )
         ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password)
         if user and ok:
@@ -299,11 +297,11 @@ def logout():
 def index():
     groups = query_all(
         """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
-                  gr.owner_id = ? AS is_owner,
+                  gr.owner_id = %s AS is_owner,
                   (SELECT COUNT(*) FROM memberships mm WHERE mm.group_id = gr.id) AS members
              FROM "groups" gr
              JOIN memberships m ON m.group_id = gr.id
-            WHERE m.user_id = ?
+            WHERE m.user_id = %s
             ORDER BY gr.exchange_date, gr.id""",
         (g.user["id"], g.user["id"]),
     )
@@ -332,16 +330,16 @@ def group_new():
 
         if not errors:
             db = get_db()
-            with Transaction(db):
+            with db.transaction():
                 cur = db.execute(
                     """INSERT INTO "groups" (owner_id, title, budget, exchange_date, invite_token)
-                       VALUES (?, ?, ?, ?, ?)""",
+                       VALUES (%s, %s, %s, %s, %s) RETURNING id""",
                     (g.user["id"], form["title"], form["budget"],
                      ex_date.isoformat(), secrets.token_urlsafe(16)),
                 )
-                group_id = cur.lastrowid
+                group_id = cur.fetchone()["id"]
                 db.execute(
-                    "INSERT INTO memberships (group_id, user_id, wishes) VALUES (?, ?, ?)",
+                    "INSERT INTO memberships (group_id, user_id, wishes) VALUES (%s, %s, %s)",
                     (group_id, g.user["id"], form["wishes"]),
                 )
             flash("Группа создана! Отправьте друзьям ссылку-приглашение.", "success")
@@ -359,7 +357,7 @@ def join(invite_token):
         """SELECT gr.id, gr.title, gr.budget, gr.exchange_date, gr.status,
                   u.display_name AS owner_name
              FROM "groups" gr JOIN users u ON u.id = gr.owner_id
-            WHERE gr.invite_token = ?""",
+            WHERE gr.invite_token = %s""",
         (invite_token,),
     )
     if group is None:
@@ -370,7 +368,7 @@ def join(invite_token):
         return render_template("join.html", group=group, wishes="")
 
     if query_one(
-        "SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?",
+        "SELECT 1 FROM memberships WHERE group_id = %s AND user_id = %s",
         (group["id"], g.user["id"]),
     ):
         return redirect(url_for("group_detail", group_id=group["id"]))
@@ -387,15 +385,15 @@ def join(invite_token):
         else:
             db = get_db()
             try:
-                with Transaction(db):
+                with db.transaction():
                     # Повторная проверка статуса внутри транзакции:
                     # параллельная жеребьёвка не даст «проскочить».
                     cur = db.execute(
                         """INSERT INTO memberships (group_id, user_id, wishes)
-                           SELECT id, ?, ? FROM "groups" WHERE id = ? AND status = 'open'""",
+                           SELECT id, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
                         (g.user["id"], wishes, group["id"]),
                     )
-            except sqlite3.IntegrityError:
+            except psycopg.errors.UniqueViolation:
                 return redirect(url_for("group_detail", group_id=group["id"]))
             if cur.rowcount == 0:
                 flash("Жеребьёвка уже проведена — вступить нельзя.", "warning")
@@ -413,8 +411,8 @@ def group_detail(group_id):
     members = query_all(
         """SELECT u.id, u.display_name
              FROM memberships m JOIN users u ON u.id = m.user_id
-            WHERE m.group_id = ?
-            ORDER BY u.display_name COLLATE NOCASE""",
+            WHERE m.group_id = %s
+            ORDER BY lower(u.display_name COLLATE "C")""",
         (group_id,),
     )
     ctx = {"group": group, "is_owner": is_owner, "members": members,
@@ -428,7 +426,7 @@ def group_detail(group_id):
                      FROM exclusions e
                      JOIN users ua ON ua.id = e.user_a_id
                      JOIN users ub ON ub.id = e.user_b_id
-                    WHERE e.group_id = ?
+                    WHERE e.group_id = %s
                     ORDER BY e.id""",
                 (group_id,),
             )
@@ -439,7 +437,7 @@ def group_detail(group_id):
                  FROM assignments a
                  JOIN users u ON u.id = a.recipient_id
                  JOIN memberships m ON m.group_id = a.group_id AND m.user_id = a.recipient_id
-                WHERE a.group_id = ? AND a.santa_id = ?""",
+                WHERE a.group_id = %s AND a.santa_id = %s""",
             (group_id, g.user["id"]),
         )
         days_left = (date.fromisoformat(group["exchange_date"]) - date.today()).days
@@ -460,7 +458,7 @@ def update_wishes(group_id):
         flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
     else:
         get_db().execute(
-            "UPDATE memberships SET wishes = ? WHERE group_id = ? AND user_id = ?",
+            "UPDATE memberships SET wishes = %s WHERE group_id = %s AND user_id = %s",
             (wishes, group_id, g.user["id"]),
         )
         flash("Пожелания сохранены.", "success")
@@ -483,7 +481,7 @@ def add_exclusion(group_id):
         return redirect(url_for("group_detail", group_id=group_id))
 
     count = query_one(
-        "SELECT COUNT(*) AS c FROM memberships WHERE group_id = ? AND user_id IN (?, ?)",
+        "SELECT COUNT(*) AS c FROM memberships WHERE group_id = %s AND user_id IN (%s, %s)",
         (group_id, a, b),
     )["c"]
     if count != 2:
@@ -491,11 +489,11 @@ def add_exclusion(group_id):
     a, b = min(a, b), max(a, b)
     try:
         get_db().execute(
-            "INSERT INTO exclusions (group_id, user_a_id, user_b_id) VALUES (?, ?, ?)",
+            "INSERT INTO exclusions (group_id, user_a_id, user_b_id) VALUES (%s, %s, %s)",
             (group_id, a, b),
         )
         flash("Исключение добавлено.", "success")
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
         flash("Такое исключение уже есть.", "info")
     return redirect(url_for("group_detail", group_id=group_id))
 
@@ -506,7 +504,7 @@ def delete_exclusion(group_id, exclusion_id):
     group = load_group_for_member(group_id)
     if require_owner_open(group):
         get_db().execute(
-            "DELETE FROM exclusions WHERE id = ? AND group_id = ?", (exclusion_id, group_id)
+            "DELETE FROM exclusions WHERE id = %s AND group_id = %s", (exclusion_id, group_id)
         )
         flash("Исключение удалено.", "success")
     return redirect(url_for("group_detail", group_id=group_id))
@@ -521,30 +519,30 @@ def draw(group_id):
 
     db = get_db()
     result = None
-    with Transaction(db):
-        # Всё читаем заново внутри транзакции (BEGIN IMMEDIATE блокирует запись),
+    with db.transaction():
+        # Блокируем строку группы до завершения транзакции,
         # чтобы никто не вступил и жеребьёвка не прошла дважды.
-        status = db.execute('SELECT status FROM "groups" WHERE id = ?', (group_id,)).fetchone()
+        status = db.execute('SELECT status FROM "groups" WHERE id = %s FOR UPDATE', (group_id,)).fetchone()
         if status["status"] != "open":
             result = "already"
         else:
             member_ids = [r["user_id"] for r in db.execute(
-                "SELECT user_id FROM memberships WHERE group_id = ?", (group_id,))]
+                "SELECT user_id FROM memberships WHERE group_id = %s", (group_id,))]
             if len(member_ids) < MIN_MEMBERS:
                 result = "few"
             else:
                 excluded = {frozenset((r["user_a_id"], r["user_b_id"])) for r in db.execute(
-                    "SELECT user_a_id, user_b_id FROM exclusions WHERE group_id = ?", (group_id,))}
+                    "SELECT user_a_id, user_b_id FROM exclusions WHERE group_id = %s", (group_id,))}
                 pairs = build_cycle(member_ids, excluded)
                 if pairs is None:
                     result = "impossible"
                 else:
-                    db.executemany(
-                        "INSERT INTO assignments (group_id, santa_id, recipient_id) VALUES (?, ?, ?)",
+                    db.cursor().executemany(
+                        "INSERT INTO assignments (group_id, santa_id, recipient_id) VALUES (%s, %s, %s)",
                         [(group_id, s, r) for s, r in pairs],
                     )
                     db.execute(
-                        """UPDATE "groups" SET status = 'drawn' WHERE id = ? AND status = 'open'""",
+                        """UPDATE "groups" SET status = 'drawn' WHERE id = %s AND status = 'open'""",
                         (group_id,),
                     )
                     result = "ok"
@@ -593,7 +591,7 @@ def chat_recipient(group_id):
     row = query_one(
         """SELECT a.recipient_id, u.display_name
              FROM assignments a JOIN users u ON u.id = a.recipient_id
-            WHERE a.group_id = ? AND a.santa_id = ?""",
+            WHERE a.group_id = %s AND a.santa_id = %s""",
         (group_id, me),
     )
     if row is None:
@@ -604,14 +602,14 @@ def chat_recipient(group_id):
         if text:
             get_db().execute(
                 """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (?, ?, ?, 1, ?)""",
+                   VALUES (%s, %s, %s, 1, %s)""",
                 (group_id, me, row["recipient_id"], text),
             )
         return redirect(url_for("chat_recipient", group_id=group_id))
 
     rows = query_all(
         """SELECT from_santa, text, created_at FROM messages
-            WHERE group_id = ? AND santa_id = ? AND recipient_id = ?
+            WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, me, row["recipient_id"]),
     )
@@ -636,7 +634,7 @@ def chat_santa(group_id):
     me = g.user["id"]
     # santa_id остаётся только в этой функции и никогда не уходит в шаблон.
     row = query_one(
-        "SELECT santa_id FROM assignments WHERE group_id = ? AND recipient_id = ?",
+        "SELECT santa_id FROM assignments WHERE group_id = %s AND recipient_id = %s",
         (group_id, me),
     )
     if row is None:
@@ -648,14 +646,14 @@ def chat_santa(group_id):
         if text:
             get_db().execute(
                 """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (?, ?, ?, 0, ?)""",
+                   VALUES (%s, %s, %s, 0, %s)""",
                 (group_id, santa_id, me, text),
             )
         return redirect(url_for("chat_santa", group_id=group_id))
 
     rows = query_all(
         """SELECT from_santa, text, created_at FROM messages
-            WHERE group_id = ? AND santa_id = ? AND recipient_id = ?
+            WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, santa_id, me),
     )
@@ -704,7 +702,7 @@ def csrf_error(_e):
     ), 400
 
 
-# База создаётся при первом запуске (и при импорте из WSGI на PythonAnywhere).
+# Таблицы создаются при первом запуске (и при импорте из WSGI на PythonAnywhere).
 init_db()
 
 if __name__ == "__main__":

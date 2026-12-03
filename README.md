@@ -1,9 +1,9 @@
 # 🎅 Тайный Санта
 
-Веб-приложение для обмена подарками: Flask + SQLite (без ORM), Jinja2, CSS и JavaScript.
+Веб-приложение для обмена подарками: Flask + PostgreSQL (без ORM), Jinja2, CSS и JavaScript.
 В локальной версии обновлены экраны, добавлены просмотр приглашения до входа, копирование ссылки и раскрытие результата в конверте. Доступны две темы, наклон иллюстрации за курсором и раскрытие бумажной карточки после жеребьёвки. После входа и регистрации появляется короткий салют. Шрифты и иллюстрации хранятся в `static/`. Бюджет у новых групп задаётся целой суммой в рублях.
 
-Исходный проект — [serzhikWW/MysterySanta](https://github.com/serzhikWW/MysterySanta/tree/be9d2a90752f2c9d6539a5e15fd0aee934d96074). Для локального запуска создаётся новая SQLite-база.
+Исходный проект — [serzhikWW/MysterySanta](https://github.com/serzhikWW/MysterySanta/tree/be9d2a90752f2c9d6539a5e15fd0aee934d96074).
 
 ## Возможности
 
@@ -29,14 +29,17 @@ requirements.txt
 Dockerfile, docker-compose.yml, Caddyfile, .env.example — деплой в Docker
 ```
 
-База `santa.db` создаётся рядом с `app.py` при первом запуске.
+Таблицы создаются при запуске. Для локальной установки создайте базу командой
+`createdb santa` под ролью PostgreSQL, которой будет пользоваться приложение.
+В Docker Compose база и роль создаются автоматически.
 
 ## Переменные окружения
 
 | Переменная              | Назначение                                          | По умолчанию                |
 |-------------------------|-----------------------------------------------------|-----------------------------|
 | `SECRET_KEY`            | ключ подписи сессий и CSRF — **обязательно в проде** | dev-ключ (небезопасен)      |
-| `DATABASE_PATH`         | путь к файлу SQLite                                  | `./santa.db`                |
+| `DATABASE_URL` | строка подключения PostgreSQL | `dbname=santa`, остальные параметры берутся из окружения libpq |
+| `POSTGRES_PASSWORD` | пароль роли `santa` в Docker Compose | обязателен для Compose |
 | `SESSION_COOKIE_SECURE` | `1` — cookie только по HTTPS                          | выключено                   |
 | `TRUST_PROXY`           | `1` — доверять X-Forwarded-* от одного reverse proxy | выключено                   |
 
@@ -48,12 +51,15 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 ## Запуск локально
 
+В примерах замените `USER` и `PASSWORD` реквизитами своей роли PostgreSQL.
+
 Windows (PowerShell):
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@localhost:5432/santa"
 $env:SECRET_KEY = "любая-длинная-строка"
 flask --app app run --debug
 ```
@@ -64,6 +70,7 @@ Linux / macOS:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+export DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/santa"
 export SECRET_KEY="любая-длинная-строка"
 flask --app app run --debug
 ```
@@ -74,9 +81,7 @@ flask --app app run --debug
 
 ## Деплой на VPS в Docker
 
-Схема: контейнер `web` (gunicorn + Flask) и контейнер `caddy` (reverse proxy,
-автоматический HTTPS от Let's Encrypt). База SQLite лежит в именованном volume
-`santa-data` и переживает пересборку контейнеров.
+Контейнер `caddy` принимает HTTPS, `web` запускает Flask через gunicorn, а `db` хранит PostgreSQL в томе `postgres-data`.
 
 1. **Подготовка сервера** (Ubuntu/Debian): установите Docker по официальной инструкции
    https://docs.docker.com/engine/install/ — вместе с ним ставится `docker compose`.
@@ -90,7 +95,7 @@ flask --app app run --debug
    git clone https://github.com/<you>/MysterySanta.git && cd MysterySanta
    cp .env.example .env
    python3 -c "import secrets; print(secrets.token_hex(32))"   # вставьте в SECRET_KEY
-   nano .env                                                   # SECRET_KEY и DOMAIN
+   nano .env                                                   # SECRET_KEY, POSTGRES_PASSWORD и DOMAIN
    ```
 
 4. **Запуск:**
@@ -106,13 +111,15 @@ flask --app app run --debug
 git pull && docker compose up -d --build
 ```
 
-**Бэкап базы** (можно повесить на cron):
+**Бэкап базы** (Bash):
 ```bash
-docker compose exec web python -c "import sqlite3; s=sqlite3.connect('/data/santa.db'); d=sqlite3.connect('/data/backup.db'); s.backup(d); d.close()"
-docker compose cp web:/data/backup.db ./santa-$(date +%F).db
+docker compose exec -T db pg_dump -U santa -Fc santa > santa.dump
 ```
 
-**Восстановление:** `docker compose cp ./santa-2026-12-01.db web:/data/santa.db && docker compose restart web`.
+**Восстановление в пустую базу** перед запуском web:
+```bash
+docker compose exec -T db pg_restore --exit-on-error --single-transaction -U santa -d santa < santa.dump
+```
 
 **Локальная проверка Docker-сборки:** оставьте в `.env` `DOMAIN=localhost`, запустите
 `docker compose up -d --build` и откройте https://localhost. Caddy выпустит
@@ -121,7 +128,31 @@ docker compose cp web:/data/backup.db ./santa-$(date +%F).db
 > ⚠️ `docker compose down -v` удаляет volumes, то есть **базу и сертификаты**.
 > Для остановки используйте `docker compose down` без `-v`.
 
-## Деплой на PythonAnywhere (бесплатный аккаунт)
+## Перенос существующей SQLite-базы
+
+Остановите старое приложение, чтобы за время переноса не появились новые записи.
+При прямом запуске приложение и скрипт читают `.env` рядом с `app.py`.
+Задайте в нём `POSTGRES_PASSWORD` для локальной роли `santa` и базы `santa` на
+`127.0.0.1` либо укажите `DATABASE_URL` для другого подключения.
+Выполните `python migrate_sqlite.py santa.db`
+до первого входа в приложение. Команда читает SQLite и переносит все шесть таблиц
+одной транзакцией. Целевая база должна быть пустой.
+
+При обновлении старого Docker Compose сначала остановите контейнеры командой
+`docker compose down` и добавьте `POSTGRES_PASSWORD` в `.env`. В каталоге того же
+Compose-проекта выполните следующие команды (Bash). Подставьте имя прежнего тома
+вместо `PROJECT_santa-data` из вывода `docker volume ls`.
+
+```bash
+docker compose build web
+docker compose up -d --wait db
+docker compose run --rm -v PROJECT_santa-data:/legacy:ro web python migrate_sqlite.py /legacy/santa.db
+docker compose up -d
+```
+
+## Деплой на PythonAnywhere
+
+Для этого варианта требуется доступная из веб-приложения база PostgreSQL.
 
 1. **Регистрация.** Создайте аккаунт на https://www.pythonanywhere.com.
    Далее `USERNAME` — ваш логин там.
@@ -168,7 +199,7 @@ docker compose cp web:/data/backup.db ./santa-$(date +%F).db
 
    os.environ["SECRET_KEY"] = "вставьте-сгенерированный-ключ"
    os.environ["SESSION_COOKIE_SECURE"] = "1"
-   # os.environ["DATABASE_PATH"] = "/home/USERNAME/MysterySanta/santa.db"
+   os.environ["DATABASE_URL"] = "postgresql://USER:PASSWORD@HOST:5432/santa"
 
    from app import app as application
    ```
@@ -181,7 +212,7 @@ docker compose cp web:/data/backup.db ./santa-$(date +%F).db
 9. **HTTPS.** В разделе *Security* включите **Force HTTPS**.
 
 10. **Запуск.** Нажмите зелёную кнопку **Reload USERNAME.pythonanywhere.com** и откройте
-    `https://USERNAME.pythonanywhere.com`. База создастся автоматически при первом запросе.
+    `https://USERNAME.pythonanywhere.com`. Приложение создаст таблицы при старте.
 
 11. **Если что-то не работает** — смотрите *Log files → Error log* на вкладке **Web**.
 
@@ -195,8 +226,10 @@ source ~/.virtualenvs/santa/bin/activate && pip install -r requirements.txt
 
 ### Бэкап базы
 
+Задайте в консоли тот же `DATABASE_URL`, что и в WSGI.
+
 ```bash
-cp ~/MysterySanta/santa.db ~/santa-$(date +%F).db
+pg_dump -Fc --dbname="$DATABASE_URL" --file="santa-$(date +%F).dump"
 ```
 
 > На бесплатном тарифе веб-приложение нужно продлевать раз в 3 месяца кнопкой

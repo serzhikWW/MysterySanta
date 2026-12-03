@@ -4,8 +4,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    DATABASE_PATH=/data/santa.db
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
 
@@ -13,15 +12,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt gunicorn==23.0.0
 
-# Непривилегированный пользователь; /data — под SQLite (монтируется volume)
-RUN useradd --system --uid 10001 --home-dir /app santa \
- && mkdir -p /data \
- && chown santa:santa /data
+# Непривилегированный пользователь
+RUN useradd --system --uid 10001 --home-dir /app santa
 
 COPY --chown=santa:santa . .
 
 USER santa
-VOLUME ["/data"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
