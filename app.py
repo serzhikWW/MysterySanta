@@ -4,17 +4,25 @@ import os
 import random
 import re
 import secrets
+from time import time
+from http.client import HTTPException
 from datetime import date, datetime
 from functools import wraps
+from io import BytesIO
 from urllib.parse import urlsplit
+
+from PIL import Image, ImageOps
 
 import psycopg
 from dotenv import load_dotenv
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from pickup_catalog import PROVIDERS, find_points
 
 from flask import (
-    Flask, abort, flash, g, redirect, render_template, request, session, url_for,
+    Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for,
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -42,12 +50,15 @@ app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-insecure-key-change-me"),
     DATABASE_URL=database_url(),
+    MAX_CONTENT_LENGTH=9 * 1024 * 1024,
+    YANDEX_MAPS_API_KEY=os.getenv("YANDEX_MAPS_API_KEY", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
     WTF_CSRF_TIME_LIMIT=None,  # токен живёт столько же, сколько сессия
 )
 csrf = CSRFProtect(app)
+app.jinja_env.globals["pickup_providers"] = PROVIDERS
 
 # За reverse proxy (Caddy/nginx): доверяем ОДНОМУ прокси заголовкам
 # X-Forwarded-For/Proto/Host — тогда ссылки-приглашения строятся с https://
@@ -225,7 +236,7 @@ def pasted_invite_token(value):
 def load_group_for_member(group_id):
     """Группа + пожелания текущего пользователя. Не участник -> 404."""
     group = query_one(
-        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point
+        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point, m.pickup_coords AS my_pickup_coords, m.provider_points
              FROM "groups" gr
              JOIN memberships m ON m.group_id = gr.id AND m.user_id = %s
             WHERE gr.id = %s""",
@@ -368,12 +379,56 @@ def index():
                            invite_error=invite_error), 422 if invite_error else 200
 
 
+def read_pickup_coords(field="pickup_coords"):
+    value = request.form.get(field, "")
+    if not value:
+        return ""
+    if not re.fullmatch(r"-?[0-9]{1,2}(?:\.[0-9]{1,6})?,-?[0-9]{1,3}(?:\.[0-9]{1,6})?", value):
+        abort(400)
+    lat, lon = map(float, value.split(","))
+    if abs(lat) > 85.051129 or abs(lon) > 180:
+        abort(400)
+    return value
+
+
+def read_provider_points():
+    points = {}
+    for provider in PROVIDERS:
+        address = request.form.get(f"{provider}_address", "").strip()
+        coords = read_pickup_coords(f"{provider}_coords")
+        if len(address) > MAX_PICKUP_POINT:
+            abort(400)
+        if address or coords:
+            points[provider] = {"address": address, "coords": coords}
+    return points
+
+
+@app.get("/pickup-points/<provider>")
+@login_required
+def pickup_catalog(provider):
+    if provider not in PROVIDERS:
+        abort(404)
+    try:
+        west, south, east, north = (round(float(v), 4) for v in request.args.get("bbox", "").split(","))
+    except ValueError:
+        abort(400)
+    if not (-180 <= west < east <= 180 and -85.1 <= south < north <= 85.1
+            and east - west <= 1 and north - south <= 1):
+        abort(400)
+    try:
+        return {"points": find_points(provider, (west, south, east, north), int(time()) // 600)}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return {"error": "Каталог временно недоступен."}, 503
+
+
 @app.route("/groups/new", methods=["GET", "POST"])
 @login_required
 def group_new():
     form = {"title": "", "budget": "", "exchange_date": "", "wishes": "", "pickup_point": ""}
     if request.method == "POST":
         form = {k: request.form.get(k, "").strip() for k in form}
+        form["pickup_coords"] = read_pickup_coords()
+        form["provider_points"] = read_provider_points()
         errors = []
         if not 1 <= len(form["title"]) <= 100:
             errors.append("Название: от 1 до 100 символов.")
@@ -401,8 +456,8 @@ def group_new():
                 )
                 group_id = cur.fetchone()["id"]
                 db.execute(
-                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point) VALUES (%s, %s, %s, %s)",
-                    (group_id, g.user["id"], form["wishes"], form["pickup_point"]),
+                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords, provider_points) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (group_id, g.user["id"], form["wishes"], form["pickup_point"], form["pickup_coords"], Jsonb(form["provider_points"])),
                 )
             flash("Игра создана! Отправьте друзьям ссылку-приглашение.", "success")
             return redirect(url_for("group_detail", group_id=group_id))
@@ -432,8 +487,12 @@ def join(invite_token):
 
     wishes = ""
     pickup_point = ""
+    pickup_coords = ""
+    provider_points = {}
     if request.method == "POST":
         wishes = request.form.get("wishes", "").strip()
+        pickup_coords = read_pickup_coords()
+        provider_points = read_provider_points()
         pickup_point = request.form.get("pickup_point", "").strip()
         if len(wishes) > MAX_WISHES:
             flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
@@ -446,9 +505,9 @@ def join(invite_token):
                     # Повторная проверка статуса внутри транзакции:
                     # параллельная жеребьёвка не даст «проскочить».
                     cur = db.execute(
-                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point)
-                           SELECT id, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
-                        (g.user["id"], wishes, pickup_point, group["id"]),
+                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords, provider_points)
+                           SELECT id, %s, %s, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
+                        (g.user["id"], wishes, pickup_point, pickup_coords, Jsonb(provider_points), group["id"]),
                     )
             except psycopg.errors.UniqueViolation:
                 return redirect(url_for("group_detail", group_id=group["id"]))
@@ -456,7 +515,7 @@ def join(invite_token):
                 return redirect(url_for("join", invite_token=invite_token))
             flash(f"Вы в игре «{group['title']}»! 🎁", "success")
             return redirect(url_for("group_detail", group_id=group["id"]))
-    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point)
+    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point, pickup_coords=pickup_coords, provider_points=provider_points)
 
 
 @app.route("/groups/<int:group_id>")
@@ -489,7 +548,7 @@ def group_detail(group_id):
     else:
         # Только ТОТ, кому дарю я. Кто дарит мне — не запрашиваем вовсе.
         ctx["recipient"] = query_one(
-            """SELECT u.display_name, m.wishes, m.pickup_point
+            """SELECT u.display_name, m.wishes, m.pickup_point, m.pickup_coords, m.provider_points
                  FROM assignments a
                  JOIN users u ON u.id = a.recipient_id
                  JOIN memberships m ON m.group_id = a.group_id AND m.user_id = a.recipient_id
@@ -506,15 +565,17 @@ def group_detail(group_id):
 @login_required
 def update_pickup_point(group_id):
     load_group_for_member(group_id)
+    provider_points = Jsonb(read_provider_points()) if "provider_fields" in request.form else None
+    pickup_coords = read_pickup_coords()
     pickup_point = request.form.get("pickup_point", "").strip()
     if len(pickup_point) > MAX_PICKUP_POINT:
         flash(f"Адрес ПВЗ: не длиннее {MAX_PICKUP_POINT} символов.", "error")
     else:
         get_db().execute(
-            "UPDATE memberships SET pickup_point = %s WHERE group_id = %s AND user_id = %s",
-            (pickup_point, group_id, g.user["id"]),
+            "UPDATE memberships SET pickup_point = %s, pickup_coords = %s, provider_points = COALESCE(%s, provider_points) WHERE group_id = %s AND user_id = %s",
+            (pickup_point, pickup_coords, provider_points, group_id, g.user["id"]),
         )
-        flash("Адрес ПВЗ сохранён." if pickup_point else "Адрес ПВЗ удалён.", "success")
+        flash("Пункты выдачи сохранены.", "success")
     return redirect(url_for("group_detail", group_id=group_id))
 
 
@@ -634,15 +695,76 @@ def draw(group_id):
 # никаких id собеседника в URL, формах или HTML.
 # --------------------------------------------------------------------------- #
 
-def _read_message():
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 16_000_000
+
+
+def _chat_image(upload):
+    raw = upload.read(MAX_IMAGE_BYTES + 1)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError("Можно отправить изображение размером до 8 МБ.")
+    try:
+        with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Выберите изображение до 16 мегапикселей.")
+            if getattr(img, "is_animated", False):
+                raise ValueError("Выберите статичное изображение.")
+            fmt = img.format
+            upright = ImageOps.exif_transpose(img)
+            mode = "RGBA" if fmt == "PNG" and upright.has_transparency_data else "RGB"
+            clean = upright.convert(mode)
+            clean.info.clear()
+            output = BytesIO()
+            clean.save(output, format=fmt, **({"quality": 95} if fmt == "JPEG" else {}))
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Не удалось прочитать изображение. Выберите PNG или JPEG.") from exc
+    if output.tell() > MAX_IMAGE_BYTES:
+        raise ValueError("Изображение после обработки превышает 8 МБ. Уменьшите его размер.")
+    return output.getvalue()
+
+
+def _send_message(group_id, santa_id, recipient_id, from_santa):
     text = request.form.get("text", "").strip()
-    if not text:
-        flash("Сообщение пустое.", "error")
-        return None
+    upload = request.files.get("image")
     if len(text) > MAX_MESSAGE:
         flash(f"Сообщение не длиннее {MAX_MESSAGE} символов.", "error")
-        return None
-    return text
+        return
+    if not text and not upload:
+        flash("Введите сообщение или прикрепите изображение.", "error")
+        return
+    try:
+        image = _chat_image(upload) if upload else None
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return
+    get_db().execute(
+        """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text, image)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (group_id, santa_id, recipient_id, from_santa, text, image),
+    )
+
+
+@app.get("/groups/<int:group_id>/chat/images/<int:message_id>")
+@login_required
+def chat_image(group_id, message_id):
+    group = load_group_for_member(group_id)
+    if group["status"] != "drawn":
+        abort(404)
+    row = query_one(
+        """SELECT m.image FROM messages m
+             JOIN assignments a USING (group_id, santa_id, recipient_id)
+            WHERE m.group_id = %s AND m.id = %s AND m.image IS NOT NULL
+              AND %s IN (m.santa_id, m.recipient_id)""",
+        (group_id, message_id, g.user["id"]),
+    )
+    if not row:
+        abort(404)
+    data = row["image"]
+    mime = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
+    response = send_file(BytesIO(data), mimetype=mime)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _require_drawn(group):
@@ -670,24 +792,17 @@ def chat_recipient(group_id):
         abort(404)
 
     if request.method == "POST":
-        text = _read_message()
-        if text:
-            get_db().execute(
-                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (%s, %s, %s, 1, %s)""",
-                (group_id, me, row["recipient_id"], text),
-            )
+        _send_message(group_id, me, row["recipient_id"], 1)
         return redirect(url_for("chat_recipient", group_id=group_id))
 
     rows = query_all(
-        """SELECT from_santa, text, created_at FROM messages
+        """SELECT id, from_santa, text, created_at, image IS NOT NULL AS has_image FROM messages
             WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, me, row["recipient_id"]),
     )
-    msgs = [{"mine": bool(r["from_santa"]),
-             "author": "Я (Тайный Санта)" if r["from_santa"] else row["display_name"],
-             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    msgs = [{**r, "mine": bool(r["from_santa"]),
+             "author": "Я (Тайный Санта)" if r["from_santa"] else row["display_name"]} for r in rows]
     return render_template(
         "chat.html", group=group, messages=msgs,
         heading=f"Чат с подопечным: {row['display_name']}",
@@ -714,24 +829,17 @@ def chat_santa(group_id):
     santa_id = row["santa_id"]
 
     if request.method == "POST":
-        text = _read_message()
-        if text:
-            get_db().execute(
-                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (%s, %s, %s, 0, %s)""",
-                (group_id, santa_id, me, text),
-            )
+        _send_message(group_id, santa_id, me, 0)
         return redirect(url_for("chat_santa", group_id=group_id))
 
     rows = query_all(
-        """SELECT from_santa, text, created_at FROM messages
+        """SELECT id, from_santa, text, created_at, image IS NOT NULL AS has_image FROM messages
             WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, santa_id, me),
     )
-    msgs = [{"mine": not r["from_santa"],
-             "author": "Тайный Санта 🎅" if r["from_santa"] else "Я",
-             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    msgs = [{**r, "mine": not r["from_santa"],
+             "author": "Тайный Санта 🎅" if r["from_santa"] else "Я"} for r in rows]
     return render_template(
         "chat.html", group=group, messages=msgs,
         heading="Чат с моим Тайным Сантой",
@@ -750,6 +858,11 @@ def healthz():
 # --------------------------------------------------------------------------- #
 # Ошибки
 # --------------------------------------------------------------------------- #
+
+@app.errorhandler(413)
+def too_large(_exc):
+    return render_template("error.html", code=413, message="Слишком большой запрос. Выберите изображение до 8 МБ."), 413
+
 
 @app.errorhandler(404)
 def not_found(_e):

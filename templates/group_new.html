@@ -32,7 +32,7 @@
         <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вас порадует?">{{ form.wishes }}</textarea>
         <small>Вы тоже участвуете. Пожелания увидит ваш Санта.</small>
       </label>
-      {{ pickup_field(form.pickup_point) }}
+      {{ pickup_field(form.pickup_point, form.pickup_coords, form.provider_points) }}
       <button type="submit" class="button button-primary">Создать игру</button>
     </form>
     <figure class="setup-art" aria-hidden="true">

@@ -22,7 +22,14 @@
             {% for m in messages %}
               <li class="message {{ 'message-mine' if m.mine else 'message-theirs' }}">
                 <div class="message-meta"><strong>{{ m.author }}</strong> <time datetime="{{ m.created_at | replace(' ', 'T') }}">{{ m.created_at | ru_dt }}</time></div>
-                <p>{{ m.text }}</p>
+                {% if m.text %}<p>{{ m.text }}</p>{% endif %}
+                {% if m.has_image %}
+                  {% set image_url = url_for('chat_image', group_id=group.id, message_id=m.id) %}
+                  <a class="chat-image" href="{{ image_url }}" target="_blank" rel="noopener">
+                    <img src="{{ image_url }}" alt="Изображение из сообщения">
+                    <span>Открыть в полном размере ↗</span>
+                  </a>
+                {% endif %}
               </li>
             {% endfor %}
           </ol>
@@ -30,10 +37,13 @@
           <p class="chat-empty">Сообщений пока нет. Можно начать с вопроса о подарке.</p>
         {% endif %}
       </div>
-      <form method="post" action="{{ action }}" class="chat-form">
+      <form method="post" enctype="multipart/form-data" action="{{ action }}" class="chat-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label class="sr-only" for="message">Сообщение</label>
-        <input id="message" name="text" required maxlength="1000" placeholder="Напишите сообщение…" autocomplete="off">
+        <input id="message" name="text" maxlength="1000" placeholder="Напишите сообщение…" autocomplete="off">
+        <label class="chat-upload">Прикрепить изображение <small>(PNG или JPEG, до 8 МБ)</small>
+          <input type="file" name="image" accept="image/png,image/jpeg">
+        </label>
         <button type="submit" class="button button-primary">Отправить</button>
       </form>
     </section>

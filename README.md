@@ -49,6 +49,8 @@ Dockerfile, docker-compose.yml, Caddyfile, .env.example — деплой в Dock
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
+Для Яндекс Карт задайте в `.env` браузерный ключ `YANDEX_MAPS_API_KEY` из [кабинета разработчика Яндекса](https://developer.tech.yandex.ru/) для JavaScript API и перезапустите приложение. При запуске через Docker примените конфигурацию командой `docker compose up -d --build web`. Без ключа используется OpenStreetMap. Адреса ПВЗ в обоих режимах предоставляет Photon.
+
 ## Запуск локально
 
 В примерах замените `USER` и `PASSWORD` реквизитами своей роли PostgreSQL.

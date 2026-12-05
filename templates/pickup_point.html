@@ -1,6 +1,56 @@
-{% macro pickup_field(value) %}
-<label>Удобный ПВЗ <span class="optional">(по желанию)</span>
-  <input name="pickup_point" maxlength="300" value="{{ value }}" placeholder="Маркетплейс, город, улица и дом">
-  <small>После жеребьёвки адрес увидит ваш Санта.</small>
-</label>
+{% macro pickup_field(value, coords, points) %}
+<div class="pickup-options">
+  <h3>Удобные пункты выдачи <span class="optional">(по желанию)</span></h3>
+  <p>Выберите ПВЗ для одной или нескольких сетей. После жеребьёвки их увидит ваш Санта.</p>
+  <input type="hidden" name="provider_fields" value="1">
+  {% for provider, title in pickup_providers.items() %}
+    {% set point = (points or {}).get(provider, {}) %}
+    <details class="pickup-option" {% if point %}open{% endif %}>
+      <summary>{{ title }}</summary>
+      <div data-pickup-picker data-provider="{{ provider }}" data-icon="{{ url_for('static', filename='pickup-icons/' ~ provider ~ '.svg') }}" data-url="{{ url_for('pickup_catalog', provider=provider) }}">
+        <label>Адрес ПВЗ {{ title }}
+          <input name="{{ provider }}_address" data-address maxlength="300" value="{{ point.address }}" placeholder="Город, улица и дом">
+        </label>
+        <input type="hidden" data-coords name="{{ provider }}_coords" value="{{ point.coords }}">
+        <button type="button" class="button button-subtle" data-toggle hidden aria-expanded="false">Указать на карте</button>
+        <button type="button" class="button button-subtle" data-clear hidden>Удалить пункт</button>
+        <div data-panel hidden>
+          <p>Нажмите на пункт {{ title }}, чтобы подставить его адрес.</p>
+          <div class="pickup-map" data-map aria-label="Пункты {{ title }} на карте"></div>
+          {% if config.YANDEX_MAPS_API_KEY %}<small>Данные ПВЗ © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small>{% endif %}
+          <button type="button" class="button button-subtle" data-locate>Найти меня</button>
+        </div>
+        <small role="status" data-status></small>
+      </div>
+    </details>
+  {% endfor %}
+  <details class="pickup-option" {% if value or coords %}open{% endif %}>
+    <summary>Другой ПВЗ или своя метка</summary>
+    <label>Удобный ПВЗ <span class="optional">(по желанию)</span>
+      <input name="pickup_point" maxlength="300" value="{{ value }}" placeholder="Маркетплейс, город, улица и дом">
+      <small>После жеребьёвки адрес увидит ваш Санта.</small>
+    </label>
+    <div data-pickup-picker>
+      <input type="hidden" data-coords name="pickup_coords" value="{{ coords }}">
+      <button type="button" class="button button-subtle" data-toggle hidden aria-expanded="false">Указать на карте</button>
+      <button type="button" class="button button-subtle" data-clear hidden>Убрать метку</button>
+      <div data-panel hidden>
+        <p>Передвиньте карту или нажмите на нужное здание. Метка в центре указывает на выбранный ПВЗ.</p>
+        <div class="pickup-map" data-map aria-label="Карта выбора ПВЗ"></div>
+        <button type="button" class="button button-subtle" data-locate>Найти меня</button>
+        <button type="button" class="button button-primary" data-confirm>Выбрать эту точку</button>
+      </div>
+      <small role="status" data-status></small>
+    </div>
+  </details>
+</div>
+{% if config.YANDEX_MAPS_API_KEY %}
+<script defer referrerpolicy="origin" src="https://api-maps.yandex.ru/2.1/?lang=ru_RU&amp;apikey={{ config.YANDEX_MAPS_API_KEY|urlencode }}"></script>
+<script defer src="{{ url_for('static', filename='pickup-yandex.js') }}"></script>
+{% else %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script defer src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script defer src="{{ url_for('static', filename='pickup-leaflet.js') }}"></script>
+{% endif %}
+<script defer src="{{ url_for('static', filename='pickup-map.js') }}"></script>
 {% endmacro %}
