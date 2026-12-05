@@ -225,7 +225,7 @@ def pasted_invite_token(value):
 def load_group_for_member(group_id):
     """Группа + пожелания текущего пользователя. Не участник -> 404."""
     group = query_one(
-        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point
+        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point, m.pickup_coords AS my_pickup_coords
              FROM "groups" gr
              JOIN memberships m ON m.group_id = gr.id AND m.user_id = %s
             WHERE gr.id = %s""",
@@ -368,12 +368,25 @@ def index():
                            invite_error=invite_error), 422 if invite_error else 200
 
 
+def read_pickup_coords():
+    value = request.form.get("pickup_coords", "")
+    if not value:
+        return ""
+    if not re.fullmatch(r"-?[0-9]{1,2}(?:\.[0-9]{1,6})?,-?[0-9]{1,3}(?:\.[0-9]{1,6})?", value):
+        abort(400)
+    lat, lon = map(float, value.split(","))
+    if abs(lat) > 85.051129 or abs(lon) > 180:
+        abort(400)
+    return value
+
+
 @app.route("/groups/new", methods=["GET", "POST"])
 @login_required
 def group_new():
     form = {"title": "", "budget": "", "exchange_date": "", "wishes": "", "pickup_point": ""}
     if request.method == "POST":
         form = {k: request.form.get(k, "").strip() for k in form}
+        form["pickup_coords"] = read_pickup_coords()
         errors = []
         if not 1 <= len(form["title"]) <= 100:
             errors.append("Название: от 1 до 100 символов.")
@@ -401,8 +414,8 @@ def group_new():
                 )
                 group_id = cur.fetchone()["id"]
                 db.execute(
-                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point) VALUES (%s, %s, %s, %s)",
-                    (group_id, g.user["id"], form["wishes"], form["pickup_point"]),
+                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords) VALUES (%s, %s, %s, %s, %s)",
+                    (group_id, g.user["id"], form["wishes"], form["pickup_point"], form["pickup_coords"]),
                 )
             flash("Игра создана! Отправьте друзьям ссылку-приглашение.", "success")
             return redirect(url_for("group_detail", group_id=group_id))
@@ -432,8 +445,10 @@ def join(invite_token):
 
     wishes = ""
     pickup_point = ""
+    pickup_coords = ""
     if request.method == "POST":
         wishes = request.form.get("wishes", "").strip()
+        pickup_coords = read_pickup_coords()
         pickup_point = request.form.get("pickup_point", "").strip()
         if len(wishes) > MAX_WISHES:
             flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
@@ -446,9 +461,9 @@ def join(invite_token):
                     # Повторная проверка статуса внутри транзакции:
                     # параллельная жеребьёвка не даст «проскочить».
                     cur = db.execute(
-                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point)
-                           SELECT id, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
-                        (g.user["id"], wishes, pickup_point, group["id"]),
+                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords)
+                           SELECT id, %s, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
+                        (g.user["id"], wishes, pickup_point, pickup_coords, group["id"]),
                     )
             except psycopg.errors.UniqueViolation:
                 return redirect(url_for("group_detail", group_id=group["id"]))
@@ -456,7 +471,7 @@ def join(invite_token):
                 return redirect(url_for("join", invite_token=invite_token))
             flash(f"Вы в игре «{group['title']}»! 🎁", "success")
             return redirect(url_for("group_detail", group_id=group["id"]))
-    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point)
+    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point, pickup_coords=pickup_coords)
 
 
 @app.route("/groups/<int:group_id>")
@@ -489,7 +504,7 @@ def group_detail(group_id):
     else:
         # Только ТОТ, кому дарю я. Кто дарит мне — не запрашиваем вовсе.
         ctx["recipient"] = query_one(
-            """SELECT u.display_name, m.wishes, m.pickup_point
+            """SELECT u.display_name, m.wishes, m.pickup_point, m.pickup_coords
                  FROM assignments a
                  JOIN users u ON u.id = a.recipient_id
                  JOIN memberships m ON m.group_id = a.group_id AND m.user_id = a.recipient_id
@@ -506,15 +521,16 @@ def group_detail(group_id):
 @login_required
 def update_pickup_point(group_id):
     load_group_for_member(group_id)
+    pickup_coords = read_pickup_coords()
     pickup_point = request.form.get("pickup_point", "").strip()
     if len(pickup_point) > MAX_PICKUP_POINT:
         flash(f"Адрес ПВЗ: не длиннее {MAX_PICKUP_POINT} символов.", "error")
     else:
         get_db().execute(
-            "UPDATE memberships SET pickup_point = %s WHERE group_id = %s AND user_id = %s",
-            (pickup_point, group_id, g.user["id"]),
+            "UPDATE memberships SET pickup_point = %s, pickup_coords = %s WHERE group_id = %s AND user_id = %s",
+            (pickup_point, pickup_coords, group_id, g.user["id"]),
         )
-        flash("Адрес ПВЗ сохранён." if pickup_point else "Адрес ПВЗ удалён.", "success")
+        flash("Адрес ПВЗ сохранён." if pickup_point or pickup_coords else "Адрес ПВЗ удалён.", "success")
     return redirect(url_for("group_detail", group_id=group_id))
 
 

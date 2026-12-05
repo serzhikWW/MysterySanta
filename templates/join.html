@@ -21,7 +21,7 @@
       <label>Мои пожелания <span class="optional">(по желанию)</span>
         <textarea name="wishes" rows="3" maxlength="2000" placeholder="Какой подарок вас порадует?">{{ wishes }}</textarea>
       </label>
-      {{ pickup_field(pickup_point) }}
+      {{ pickup_field(pickup_point, pickup_coords) }}
       <button type="submit" class="button button-primary">Я участвую</button>
     </form>
   {% else %}

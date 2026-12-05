@@ -946,3 +946,22 @@ textarea { resize: vertical; }
   .result-summary .envelope { margin-left: .25rem; }
   .chat-heading .envelope { display: none; }
 }
+
+[data-pickup-picker] [hidden] { display: none; }
+.pickup-map { height: min(42vh, 360px); min-height: 210px; isolation: isolate; margin-bottom: .75rem; }
+.pickup-map::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  background: #ad2439;
+  border: 3px solid white;
+  border-radius: 50% 50% 50% 0;
+  box-shadow: 0 1px 5px #0008;
+  transform: translate(-50%, -100%) rotate(-45deg);
+  transform-origin: 50% 100%;
+  z-index: 600;
+  pointer-events: none;
+}
