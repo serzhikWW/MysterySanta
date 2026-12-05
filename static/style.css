@@ -948,7 +948,7 @@ textarea { resize: vertical; }
 }
 
 [data-pickup-picker] [hidden] { display: none; }
-.pickup-map { height: min(42vh, 360px); min-height: 210px; isolation: isolate; margin-bottom: .75rem; }
+.pickup-map { position: relative; height: min(42vh, 360px); min-height: 210px; isolation: isolate; margin-bottom: .75rem; }
 .pickup-map::after {
   content: "";
   position: absolute;
@@ -971,15 +971,3 @@ textarea { resize: vertical; }
 .pickup-option > summary { cursor: pointer; font-weight: 600; padding: .5rem 0; }
 .pickup-option [data-status] { display: block; }
 [data-provider] .pickup-map::after { display: none; }
-.pickup-marker {
-  display: grid;
-  place-items: center;
-  color: white;
-  font: bold 12px/1 sans-serif;
-  background: #254faa;
-  border: 2px solid white;
-  border-radius: 50%;
-  box-shadow: 0 1px 5px #0008;
-}
-[data-provider="wb"] .pickup-marker { background: #852781; }
-[data-provider="yandex"] .pickup-marker { background: #ffcd38; color: #242424; }

@@ -139,7 +139,7 @@
               {% if point.address %}<p class="wish-note">{{ point.address }}</p>{% endif %}
               {% if point.coords %}
                 {% set lat, lon = point.coords.split(',') %}
-                <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/?mlat={{ lat }}&amp;mlon={{ lon }}#map=18/{{ lat }}/{{ lon }}">Открыть {{ title }} на карте</a>
+                <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://yandex.ru/maps/?ll={{ lon }},{{ lat }}&amp;z=18&amp;pt={{ lon }},{{ lat }},pm2rdm">Открыть {{ title }} на карте</a>
               {% endif %}
             {% endfor %}
             {% if recipient.pickup_point or recipient.pickup_coords %}
@@ -147,7 +147,7 @@
               {% if recipient.pickup_point %}<p class="wish-note">{{ recipient.pickup_point }}</p>{% endif %}
               {% if recipient.pickup_coords %}
                 {% set lat, lon = recipient.pickup_coords.split(',') %}
-                <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/?mlat={{ lat }}&amp;mlon={{ lon }}#map=18/{{ lat }}/{{ lon }}">Открыть ПВЗ на карте</a>
+                <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://yandex.ru/maps/?ll={{ lon }},{{ lat }}&amp;z=18&amp;pt={{ lon }},{{ lat }},pm2rdm">Открыть ПВЗ на карте</a>
               {% endif %}
             {% endif %}
             <a href="{{ url_for('chat_recipient', group_id=group.id) }}" class="button button-primary">Написать получателю</a>

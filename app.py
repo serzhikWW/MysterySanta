@@ -47,6 +47,7 @@ app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-insecure-key-change-me"),
     DATABASE_URL=database_url(),
+    YANDEX_MAPS_API_KEY=os.getenv("YANDEX_MAPS_API_KEY", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",

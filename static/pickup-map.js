@@ -10,8 +10,8 @@ for (const picker of document.querySelectorAll("[data-pickup-picker]")) {
   const provider = picker.dataset.provider;
   const address = picker.querySelector("[data-address]");
   let locationRequest = 0;
-  let markers;
   let controller;
+  let searchTimer;
   let map;
 
   function selectPoint(point) {
@@ -23,16 +23,25 @@ for (const picker of document.querySelectorAll("[data-pickup-picker]")) {
     if (!point.complete) address.focus();
   }
 
-  async function searchArea() {
+  function cancelSearch() {
+    clearTimeout(searchTimer);
     controller?.abort();
-    markers.clearLayers();
+  }
+
+  function scheduleSearch() {
+    cancelSearch();
+    if (!panel.hidden) searchTimer = setTimeout(searchArea, 350);
+  }
+
+  async function searchArea() {
+    map.clearMarkers();
     if (map.getZoom() < 13) {
       status.textContent = "Приблизьте карту до уровня района.";
       return;
     }
     const current = new AbortController();
     controller = current;
-    const bbox = map.getBounds().toBBoxString();
+    const bbox = map.bounds().join(",");
     status.textContent = "Ищем пункты выдачи…";
     try {
       const response = await fetch(picker.dataset.url + "?bbox=" + encodeURIComponent(bbox),
@@ -41,16 +50,12 @@ for (const picker of document.querySelectorAll("[data-pickup-picker]")) {
       const {points} = await response.json();
       if (current.signal.aborted) return;
       for (const point of points) {
-        const label = point.address || "Адрес не указан";
-        const icon = L.divIcon({className: "pickup-marker", iconSize: [28, 28],
-          html: {ozon: "O", wb: "WB", yandex: "Я"}[provider]});
-        const marker = L.marker([point.lat, point.lon], {icon, title: label, alt: label});
-        marker.on("click", () => selectPoint(point)).addTo(markers);
+        map.addPoint(point, () => selectPoint(point));
       }
       status.textContent = points.length ? "Нажмите на метку нужного ПВЗ."
         : "В этой области каталог не нашёл ПВЗ. Передвиньте карту или введите адрес.";
     } catch (error) {
-      if (!current.signal.aborted) status.textContent = "Каталог недоступен. Повторите поиск или введите адрес.";
+      if (!current.signal.aborted) status.textContent = "Каталог недоступен. Передвиньте карту, чтобы повторить поиск, или введите адрес.";
     }
   }
 
@@ -64,65 +69,66 @@ for (const picker of document.querySelectorAll("[data-pickup-picker]")) {
 
   function closePanel() {
     locationRequest++;
-    controller?.abort();
+    cancelSearch();
     panel.hidden = true;
     refresh();
     toggle.focus();
   }
 
-  if (!window.L) continue;
   toggle.hidden = false;
   locate.hidden = !navigator.geolocation;
   address?.addEventListener("input", () => {
     if (!address.value.trim()) coords.value = "";
     refresh();
   });
-  picker.querySelector("[data-search]")?.addEventListener("click", searchArea);
   refresh();
 
-  toggle.addEventListener("click", () => {
+  toggle.addEventListener("click", async () => {
     if (!panel.hidden) {
       closePanel();
       return;
     }
     panel.hidden = false;
     status.textContent = "";
-    if (!map) {
-      map = L.map(picker.querySelector("[data-map]"), {
-        minZoom: 2, maxBounds: [[-85.051128, -180], [85.051128, 180]],
-      });
-      const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19, noWrap: true, referrerPolicy: "origin",
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      }).addTo(map);
-      tiles.on("tileerror", () => {
-        status.textContent = "Часть карты не загрузилась. Можно указать адрес вручную.";
-      });
-      if (provider) {
-        markers = L.layerGroup().addTo(map);
-        map.on("movestart", () => controller?.abort());
-        map.on("moveend", () => {
-          lastArea = {center: map.getCenter(), zoom: map.getZoom()};
-          status.textContent = "Чтобы обновить метки, нажмите «Найти ПВЗ в этой области».";
+    refresh();
+    const generation = locationRequest;
+    const center = coords.value ? coords.value.split(",").map(Number) : (lastArea?.center ?? [55.75124, 37.61842]);
+    const zoom = coords.value ? 17 : (lastArea?.zoom ?? 13);
+    try {
+      if (!map) {
+        status.textContent = "Загружаем карту…";
+        await pickupMapReady();
+        if (generation !== locationRequest) return;
+        map = createPickupMap(picker.querySelector("[data-map]"), center, zoom, provider, {
+          start: cancelSearch,
+          moved(newCenter, newZoom) {
+            lastArea = {center: newCenter, zoom: newZoom};
+            scheduleSearch();
+          },
         });
+        status.textContent = "";
       } else {
-        map.on("click", event => map.panTo(event.latlng, {animate: false}));
+        map.resize();
+        map.setView(center, zoom);
       }
+    } catch {
+      if (generation !== locationRequest) return;
+      closePanel();
+      status.textContent = "Карта не загрузилась. Попробуйте ещё раз или введите адрес вручную.";
+      return;
     }
-    map.invalidateSize();
-    map.setView(coords.value ? coords.value.split(",").map(Number) : (lastArea?.center ?? [55.75124, 37.61842]),
-      coords.value ? 17 : (lastArea?.zoom ?? 13), {animate: false});
-    if (provider) searchArea();
+    if (provider) scheduleSearch();
     refresh();
   });
 
   locate.addEventListener("click", () => {
+    if (!map) return;
     const request = ++locationRequest;
     status.textContent = "Определяем местоположение…";
     navigator.geolocation.getCurrentPosition(position => {
       if (request !== locationRequest) return;
-      map.setView([position.coords.latitude, position.coords.longitude], 16, {animate: false});
-      if (provider) searchArea();
+      map.setView([position.coords.latitude, position.coords.longitude], 16);
+      if (provider) scheduleSearch();
       else status.textContent = "Отметьте здание ПВЗ.";
     }, () => {
       if (request === locationRequest) status.textContent = "Не удалось определить местоположение. Передвиньте карту вручную.";
@@ -130,8 +136,8 @@ for (const picker of document.querySelectorAll("[data-pickup-picker]")) {
   });
 
   picker.querySelector("[data-confirm]")?.addEventListener("click", () => {
-    const {lat, lng} = map.getCenter().wrap();
-    coords.value = [lat, lng].map(value => value.toFixed(6)).join(",");
+    if (!map) return;
+    coords.value = map.center().map(value => value.toFixed(6)).join(",");
     status.textContent = "Точка выбрана. Сохраните форму.";
     closePanel();
   });
