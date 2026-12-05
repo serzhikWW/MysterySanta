@@ -68,4 +68,6 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS image BYTEA;
+
 CREATE INDEX IF NOT EXISTS idx_messages_thread  ON messages(group_id, santa_id, recipient_id);

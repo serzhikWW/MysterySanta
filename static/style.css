@@ -894,7 +894,10 @@ textarea { resize: vertical; }
 .message-meta { display: flex; flex-wrap: wrap; gap: .15rem .65rem; align-items: baseline; font-size: .84rem; }
 .message-meta time { color: var(--muted); }
 .message p { white-space: pre-wrap; }
-.chat-form { display: flex; gap: .5rem; padding: .8rem; border-top: 1px solid var(--line); }
+.chat-image { display: grid; gap: .3rem; margin-top: .35rem; font-size: .85rem; }
+.chat-image img { width: 15rem; height: 10rem; max-width: 100%; object-fit: contain; background: white; }
+.chat-upload { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+.chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; padding: .8rem; border-top: 1px solid var(--line); }
 .error-page h1 { margin: .4rem 0 1.2rem; font-size: clamp(2rem, 6vw, 3.4rem); }
 
 @media (max-width: 52rem) {

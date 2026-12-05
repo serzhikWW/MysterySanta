@@ -8,7 +8,10 @@ from time import time
 from http.client import HTTPException
 from datetime import date, datetime
 from functools import wraps
+from io import BytesIO
 from urllib.parse import urlsplit
+
+from PIL import Image, ImageOps
 
 import psycopg
 from dotenv import load_dotenv
@@ -19,7 +22,7 @@ from psycopg.types.json import Jsonb
 from pickup_catalog import PROVIDERS, find_points
 
 from flask import (
-    Flask, abort, flash, g, redirect, render_template, request, session, url_for,
+    Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for,
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -47,6 +50,7 @@ app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-insecure-key-change-me"),
     DATABASE_URL=database_url(),
+    MAX_CONTENT_LENGTH=9 * 1024 * 1024,
     YANDEX_MAPS_API_KEY=os.getenv("YANDEX_MAPS_API_KEY", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -691,15 +695,76 @@ def draw(group_id):
 # никаких id собеседника в URL, формах или HTML.
 # --------------------------------------------------------------------------- #
 
-def _read_message():
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 16_000_000
+
+
+def _chat_image(upload):
+    raw = upload.read(MAX_IMAGE_BYTES + 1)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError("Можно отправить изображение размером до 8 МБ.")
+    try:
+        with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Выберите изображение до 16 мегапикселей.")
+            if getattr(img, "is_animated", False):
+                raise ValueError("Выберите статичное изображение.")
+            fmt = img.format
+            upright = ImageOps.exif_transpose(img)
+            mode = "RGBA" if fmt == "PNG" and upright.has_transparency_data else "RGB"
+            clean = upright.convert(mode)
+            clean.info.clear()
+            output = BytesIO()
+            clean.save(output, format=fmt, **({"quality": 95} if fmt == "JPEG" else {}))
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Не удалось прочитать изображение. Выберите PNG или JPEG.") from exc
+    if output.tell() > MAX_IMAGE_BYTES:
+        raise ValueError("Изображение после обработки превышает 8 МБ. Уменьшите его размер.")
+    return output.getvalue()
+
+
+def _send_message(group_id, santa_id, recipient_id, from_santa):
     text = request.form.get("text", "").strip()
-    if not text:
-        flash("Сообщение пустое.", "error")
-        return None
+    upload = request.files.get("image")
     if len(text) > MAX_MESSAGE:
         flash(f"Сообщение не длиннее {MAX_MESSAGE} символов.", "error")
-        return None
-    return text
+        return
+    if not text and not upload:
+        flash("Введите сообщение или прикрепите изображение.", "error")
+        return
+    try:
+        image = _chat_image(upload) if upload else None
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return
+    get_db().execute(
+        """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text, image)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (group_id, santa_id, recipient_id, from_santa, text, image),
+    )
+
+
+@app.get("/groups/<int:group_id>/chat/images/<int:message_id>")
+@login_required
+def chat_image(group_id, message_id):
+    group = load_group_for_member(group_id)
+    if group["status"] != "drawn":
+        abort(404)
+    row = query_one(
+        """SELECT m.image FROM messages m
+             JOIN assignments a USING (group_id, santa_id, recipient_id)
+            WHERE m.group_id = %s AND m.id = %s AND m.image IS NOT NULL
+              AND %s IN (m.santa_id, m.recipient_id)""",
+        (group_id, message_id, g.user["id"]),
+    )
+    if not row:
+        abort(404)
+    data = row["image"]
+    mime = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
+    response = send_file(BytesIO(data), mimetype=mime)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _require_drawn(group):
@@ -727,24 +792,17 @@ def chat_recipient(group_id):
         abort(404)
 
     if request.method == "POST":
-        text = _read_message()
-        if text:
-            get_db().execute(
-                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (%s, %s, %s, 1, %s)""",
-                (group_id, me, row["recipient_id"], text),
-            )
+        _send_message(group_id, me, row["recipient_id"], 1)
         return redirect(url_for("chat_recipient", group_id=group_id))
 
     rows = query_all(
-        """SELECT from_santa, text, created_at FROM messages
+        """SELECT id, from_santa, text, created_at, image IS NOT NULL AS has_image FROM messages
             WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, me, row["recipient_id"]),
     )
-    msgs = [{"mine": bool(r["from_santa"]),
-             "author": "Я (Тайный Санта)" if r["from_santa"] else row["display_name"],
-             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    msgs = [{**r, "mine": bool(r["from_santa"]),
+             "author": "Я (Тайный Санта)" if r["from_santa"] else row["display_name"]} for r in rows]
     return render_template(
         "chat.html", group=group, messages=msgs,
         heading=f"Чат с подопечным: {row['display_name']}",
@@ -771,24 +829,17 @@ def chat_santa(group_id):
     santa_id = row["santa_id"]
 
     if request.method == "POST":
-        text = _read_message()
-        if text:
-            get_db().execute(
-                """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text)
-                   VALUES (%s, %s, %s, 0, %s)""",
-                (group_id, santa_id, me, text),
-            )
+        _send_message(group_id, santa_id, me, 0)
         return redirect(url_for("chat_santa", group_id=group_id))
 
     rows = query_all(
-        """SELECT from_santa, text, created_at FROM messages
+        """SELECT id, from_santa, text, created_at, image IS NOT NULL AS has_image FROM messages
             WHERE group_id = %s AND santa_id = %s AND recipient_id = %s
             ORDER BY id""",
         (group_id, santa_id, me),
     )
-    msgs = [{"mine": not r["from_santa"],
-             "author": "Тайный Санта 🎅" if r["from_santa"] else "Я",
-             "text": r["text"], "created_at": r["created_at"]} for r in rows]
+    msgs = [{**r, "mine": not r["from_santa"],
+             "author": "Тайный Санта 🎅" if r["from_santa"] else "Я"} for r in rows]
     return render_template(
         "chat.html", group=group, messages=msgs,
         heading="Чат с моим Тайным Сантой",
@@ -807,6 +858,11 @@ def healthz():
 # --------------------------------------------------------------------------- #
 # Ошибки
 # --------------------------------------------------------------------------- #
+
+@app.errorhandler(413)
+def too_large(_exc):
+    return render_template("error.html", code=413, message="Слишком большой запрос. Выберите изображение до 8 МБ."), 413
+
 
 @app.errorhandler(404)
 def not_found(_e):
