@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "pickup_point.html" import pickup_field %}
 {% block title %}{{ group.title }}{% endblock %}
 {% block content %}
 <div class="postal-room">
@@ -31,6 +32,11 @@
       </section>
     </div>
     <aside class="group-aside">
+      <form class="surface stack" method="post" action="{{ url_for('update_pickup_point', group_id=group.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ pickup_field(group.my_pickup_point) }}
+        <button type="submit" class="button button-subtle">Сохранить ПВЗ</button>
+      </form>
       {% include "members.html" %}
       <section class="surface" aria-labelledby="invite-title">
         <h2 id="invite-title">Пригласить участников</h2>
@@ -126,6 +132,10 @@
             {% else %}
               <p>Пожеланий пока нет. Можно уточнить их в чате.</p>
             {% endif %}
+            {% if recipient.pickup_point %}
+              <h2>ПВЗ получателя</h2>
+              <p class="wish-note">{{ recipient.pickup_point }}</p>
+            {% endif %}
             <a href="{{ url_for('chat_recipient', group_id=group.id) }}" class="button button-primary">Написать получателю</a>
             <a href="{{ url_for('chat_santa', group_id=group.id) }}" class="button button-subtle">Написать моему Санте</a>
           </section>
@@ -154,6 +164,11 @@
           {% endif %}
         </section>
       {% endif %}
+      <form class="surface stack" method="post" action="{{ url_for('update_pickup_point', group_id=group.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ pickup_field(group.my_pickup_point) }}
+        <button type="submit" class="button button-subtle">Сохранить ПВЗ</button>
+      </form>
       {% include "members.html" %}
     </aside>
   </div>

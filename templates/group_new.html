@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "pickup_point.html" import pickup_field %}
 {% block title %}Новая игра{% endblock %}
 {% block content %}
 <div class="setup-page">
@@ -31,6 +32,7 @@
         <textarea name="wishes" rows="4" maxlength="2000" placeholder="Что вас порадует?">{{ form.wishes }}</textarea>
         <small>Вы тоже участвуете. Пожелания увидит ваш Санта.</small>
       </label>
+      {{ pickup_field(form.pickup_point) }}
       <button type="submit" class="button button-primary">Создать игру</button>
     </form>
     <figure class="setup-art" aria-hidden="true">

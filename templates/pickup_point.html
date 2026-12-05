@@ -1,0 +1,6 @@
+{% macro pickup_field(value) %}
+<label>Удобный ПВЗ <span class="optional">(по желанию)</span>
+  <input name="pickup_point" maxlength="300" value="{{ value }}" placeholder="Маркетплейс, город, улица и дом">
+  <small>После жеребьёвки адрес увидит ваш Санта.</small>
+</label>
+{% endmacro %}
