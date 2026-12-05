@@ -4,6 +4,8 @@ import os
 import random
 import re
 import secrets
+from time import time
+from http.client import HTTPException
 from datetime import date, datetime
 from functools import wraps
 from urllib.parse import urlsplit
@@ -12,6 +14,9 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from pickup_catalog import PROVIDERS, find_points
 
 from flask import (
     Flask, abort, flash, g, redirect, render_template, request, session, url_for,
@@ -48,6 +53,7 @@ app.config.update(
     WTF_CSRF_TIME_LIMIT=None,  # токен живёт столько же, сколько сессия
 )
 csrf = CSRFProtect(app)
+app.jinja_env.globals["pickup_providers"] = PROVIDERS
 
 # За reverse proxy (Caddy/nginx): доверяем ОДНОМУ прокси заголовкам
 # X-Forwarded-For/Proto/Host — тогда ссылки-приглашения строятся с https://
@@ -225,7 +231,7 @@ def pasted_invite_token(value):
 def load_group_for_member(group_id):
     """Группа + пожелания текущего пользователя. Не участник -> 404."""
     group = query_one(
-        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point, m.pickup_coords AS my_pickup_coords
+        """SELECT gr.*, m.wishes AS my_wishes, m.pickup_point AS my_pickup_point, m.pickup_coords AS my_pickup_coords, m.provider_points
              FROM "groups" gr
              JOIN memberships m ON m.group_id = gr.id AND m.user_id = %s
             WHERE gr.id = %s""",
@@ -368,8 +374,8 @@ def index():
                            invite_error=invite_error), 422 if invite_error else 200
 
 
-def read_pickup_coords():
-    value = request.form.get("pickup_coords", "")
+def read_pickup_coords(field="pickup_coords"):
+    value = request.form.get(field, "")
     if not value:
         return ""
     if not re.fullmatch(r"-?[0-9]{1,2}(?:\.[0-9]{1,6})?,-?[0-9]{1,3}(?:\.[0-9]{1,6})?", value):
@@ -380,6 +386,36 @@ def read_pickup_coords():
     return value
 
 
+def read_provider_points():
+    points = {}
+    for provider in PROVIDERS:
+        address = request.form.get(f"{provider}_address", "").strip()
+        coords = read_pickup_coords(f"{provider}_coords")
+        if len(address) > MAX_PICKUP_POINT:
+            abort(400)
+        if address or coords:
+            points[provider] = {"address": address, "coords": coords}
+    return points
+
+
+@app.get("/pickup-points/<provider>")
+@login_required
+def pickup_catalog(provider):
+    if provider not in PROVIDERS:
+        abort(404)
+    try:
+        west, south, east, north = (round(float(v), 4) for v in request.args.get("bbox", "").split(","))
+    except ValueError:
+        abort(400)
+    if not (-180 <= west < east <= 180 and -85.1 <= south < north <= 85.1
+            and east - west <= 1 and north - south <= 1):
+        abort(400)
+    try:
+        return {"points": find_points(provider, (west, south, east, north), int(time()) // 600)}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return {"error": "Каталог временно недоступен."}, 503
+
+
 @app.route("/groups/new", methods=["GET", "POST"])
 @login_required
 def group_new():
@@ -387,6 +423,7 @@ def group_new():
     if request.method == "POST":
         form = {k: request.form.get(k, "").strip() for k in form}
         form["pickup_coords"] = read_pickup_coords()
+        form["provider_points"] = read_provider_points()
         errors = []
         if not 1 <= len(form["title"]) <= 100:
             errors.append("Название: от 1 до 100 символов.")
@@ -414,8 +451,8 @@ def group_new():
                 )
                 group_id = cur.fetchone()["id"]
                 db.execute(
-                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords) VALUES (%s, %s, %s, %s, %s)",
-                    (group_id, g.user["id"], form["wishes"], form["pickup_point"], form["pickup_coords"]),
+                    "INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords, provider_points) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (group_id, g.user["id"], form["wishes"], form["pickup_point"], form["pickup_coords"], Jsonb(form["provider_points"])),
                 )
             flash("Игра создана! Отправьте друзьям ссылку-приглашение.", "success")
             return redirect(url_for("group_detail", group_id=group_id))
@@ -446,9 +483,11 @@ def join(invite_token):
     wishes = ""
     pickup_point = ""
     pickup_coords = ""
+    provider_points = {}
     if request.method == "POST":
         wishes = request.form.get("wishes", "").strip()
         pickup_coords = read_pickup_coords()
+        provider_points = read_provider_points()
         pickup_point = request.form.get("pickup_point", "").strip()
         if len(wishes) > MAX_WISHES:
             flash(f"Пожелания: не длиннее {MAX_WISHES} символов.", "error")
@@ -461,9 +500,9 @@ def join(invite_token):
                     # Повторная проверка статуса внутри транзакции:
                     # параллельная жеребьёвка не даст «проскочить».
                     cur = db.execute(
-                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords)
-                           SELECT id, %s, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
-                        (g.user["id"], wishes, pickup_point, pickup_coords, group["id"]),
+                        """INSERT INTO memberships (group_id, user_id, wishes, pickup_point, pickup_coords, provider_points)
+                           SELECT id, %s, %s, %s, %s, %s FROM "groups" WHERE id = %s AND status = 'open' FOR UPDATE""",
+                        (g.user["id"], wishes, pickup_point, pickup_coords, Jsonb(provider_points), group["id"]),
                     )
             except psycopg.errors.UniqueViolation:
                 return redirect(url_for("group_detail", group_id=group["id"]))
@@ -471,7 +510,7 @@ def join(invite_token):
                 return redirect(url_for("join", invite_token=invite_token))
             flash(f"Вы в игре «{group['title']}»! 🎁", "success")
             return redirect(url_for("group_detail", group_id=group["id"]))
-    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point, pickup_coords=pickup_coords)
+    return render_template("join.html", group=group, wishes=wishes, pickup_point=pickup_point, pickup_coords=pickup_coords, provider_points=provider_points)
 
 
 @app.route("/groups/<int:group_id>")
@@ -504,7 +543,7 @@ def group_detail(group_id):
     else:
         # Только ТОТ, кому дарю я. Кто дарит мне — не запрашиваем вовсе.
         ctx["recipient"] = query_one(
-            """SELECT u.display_name, m.wishes, m.pickup_point, m.pickup_coords
+            """SELECT u.display_name, m.wishes, m.pickup_point, m.pickup_coords, m.provider_points
                  FROM assignments a
                  JOIN users u ON u.id = a.recipient_id
                  JOIN memberships m ON m.group_id = a.group_id AND m.user_id = a.recipient_id
@@ -521,16 +560,17 @@ def group_detail(group_id):
 @login_required
 def update_pickup_point(group_id):
     load_group_for_member(group_id)
+    provider_points = Jsonb(read_provider_points()) if "provider_fields" in request.form else None
     pickup_coords = read_pickup_coords()
     pickup_point = request.form.get("pickup_point", "").strip()
     if len(pickup_point) > MAX_PICKUP_POINT:
         flash(f"Адрес ПВЗ: не длиннее {MAX_PICKUP_POINT} символов.", "error")
     else:
         get_db().execute(
-            "UPDATE memberships SET pickup_point = %s, pickup_coords = %s WHERE group_id = %s AND user_id = %s",
-            (pickup_point, pickup_coords, group_id, g.user["id"]),
+            "UPDATE memberships SET pickup_point = %s, pickup_coords = %s, provider_points = COALESCE(%s, provider_points) WHERE group_id = %s AND user_id = %s",
+            (pickup_point, pickup_coords, provider_points, group_id, g.user["id"]),
         )
-        flash("Адрес ПВЗ сохранён." if pickup_point or pickup_coords else "Адрес ПВЗ удалён.", "success")
+        flash("Пункты выдачи сохранены.", "success")
     return redirect(url_for("group_detail", group_id=group_id))
 
 

@@ -34,7 +34,7 @@
     <aside class="group-aside">
       <form class="surface stack" method="post" action="{{ url_for('update_pickup_point', group_id=group.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ pickup_field(group.my_pickup_point, group.my_pickup_coords) }}
+        {{ pickup_field(group.my_pickup_point, group.my_pickup_coords, group.provider_points) }}
         <button type="submit" class="button button-subtle">Сохранить ПВЗ</button>
       </form>
       {% include "members.html" %}
@@ -132,6 +132,16 @@
             {% else %}
               <p>Пожеланий пока нет. Можно уточнить их в чате.</p>
             {% endif %}
+            {% if recipient.provider_points %}<h2>Пункты выдачи получателя</h2>{% endif %}
+            {% for provider, title in pickup_providers.items() if provider in recipient.provider_points %}
+              {% set point = recipient.provider_points[provider] %}
+              <h3>{{ title }}</h3>
+              {% if point.address %}<p class="wish-note">{{ point.address }}</p>{% endif %}
+              {% if point.coords %}
+                {% set lat, lon = point.coords.split(',') %}
+                <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://www.openstreetmap.org/?mlat={{ lat }}&amp;mlon={{ lon }}#map=18/{{ lat }}/{{ lon }}">Открыть {{ title }} на карте</a>
+              {% endif %}
+            {% endfor %}
             {% if recipient.pickup_point or recipient.pickup_coords %}
               <h2>ПВЗ получателя</h2>
               {% if recipient.pickup_point %}<p class="wish-note">{{ recipient.pickup_point }}</p>{% endif %}
@@ -170,7 +180,7 @@
       {% endif %}
       <form class="surface stack" method="post" action="{{ url_for('update_pickup_point', group_id=group.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ pickup_field(group.my_pickup_point, group.my_pickup_coords) }}
+        {{ pickup_field(group.my_pickup_point, group.my_pickup_coords, group.provider_points) }}
         <button type="submit" class="button button-subtle">Сохранить ПВЗ</button>
       </form>
       {% include "members.html" %}
