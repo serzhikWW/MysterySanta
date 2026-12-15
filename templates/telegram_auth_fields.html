@@ -1,0 +1,19 @@
+{% macro telegram_code_fields(telegram_ready) %}
+  {% if telegram_ready %}
+    <p>Откройте «Почту Санты» в Telegram, нажмите «Старт» и скопируйте код из чата.</p>
+    <button class="button button-subtle" type="submit" form="telegram-auth-begin">Открыть бота в Telegram ↗</button>
+    <label>Код из Telegram
+      <input class="telegram-code" name="telegram_code" required inputmode="numeric" pattern="[0-9]{6}"
+             minlength="6" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+    </label>
+  {% else %}
+    <p>Telegram сейчас недоступен. Попробуйте чуть позже.</p>
+  {% endif %}
+{% endmacro %}
+
+{% macro telegram_begin_form(purpose, invite_token) %}
+  <form id="telegram-auth-begin" method="post" action="{{ url_for('telegram_auth_begin', purpose=purpose, invite=invite_token) }}"
+        target="_blank" rel="noopener">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  </form>
+{% endmacro %}

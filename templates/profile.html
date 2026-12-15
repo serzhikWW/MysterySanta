@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Профиль{% endblock %}
+{% block content %}
+  <div class="profile-page">
+    <header class="profile-heading">
+      <a class="back-link" href="{{ url_for('index') }}">Мои игры</a>
+      <div class="profile-heading-row">
+        <span class="profile-avatar profile-avatar-large" aria-hidden="true">
+          {% if g.user.has_avatar %}<img src="{{ url_for('profile_avatar') }}" alt="">
+          {% else %}{{ (g.user.display_name[:1] | upper)[:1] }}{% endif %}
+        </span>
+        <h1>Профиль</h1>
+      </div>
+    </header>
+
+    <div class="profile-grid">
+      <section class="surface profile-panel" aria-labelledby="profile-name">
+        <h2 id="profile-name">Имя в игре</h2>
+        <p>Его видят другие участники.</p>
+        <form class="stack" method="post" action="{{ url_for('profile') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label><span class="sr-only">Имя в игре</span>
+            <input name="display_name" value="{{ g.user.display_name }}" required maxlength="50" autocomplete="nickname">
+          </label>
+          <button class="button button-primary" name="action" value="name">Сохранить имя</button>
+        </form>
+        <details class="profile-notifications" {% if request.args.get('photo') %}open{% endif %}>
+          <summary>{{ 'Изменить фото профиля' if g.user.has_avatar else 'Добавить фото профиля' }}</summary>
+          <form class="stack profile-upload" method="post" action="{{ url_for('profile') }}" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label>Фото профиля
+              <input type="file" name="avatar" accept="image/jpeg,image/png" required>
+              <small>JPEG или PNG, до 8 МБ. Фото видно только вам.</small>
+            </label>
+            <button class="button button-primary" name="action" value="avatar">Сохранить фото</button>
+          </form>
+          {% if g.user.has_avatar %}
+            <form method="post" action="{{ url_for('profile') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="button button-subtle" name="action" value="remove_avatar">Удалить фото</button>
+            </form>
+          {% endif %}
+        </details>
+      </section>
+
+      <section class="surface profile-panel profile-mail telegram-panel" id="profile-telegram" aria-labelledby="profile-telegram-title">
+        <div class="telegram-heading">
+          <img src="{{ url_for('static', filename='santa-post-bot.png') }}" width="56" height="56" alt="">
+          <div>
+            <h2 id="profile-telegram-title">Почта Санты</h2>
+            <p>Бот в Telegram</p>
+          </div>
+          {% if g.user.telegram_chat_id %}
+            <span class="profile-verified"><span aria-hidden="true">✓</span> Подтверждён</span>
+          {% else %}
+            <span class="profile-pending">Не подключён</span>
+          {% endif %}
+        </div>
+        {% if config.TELEGRAM_ENABLED %}
+          {% if g.user.telegram_chat_id %}
+            <p>Бот отправит выбранные уведомления в личный чат.</p>
+            <a class="button button-subtle" href="{{ bot_url }}" target="_blank" rel="noopener noreferrer">Открыть бота</a>
+          {% else %}
+            <p>Подключите бота, чтобы узнавать о жеребьёвке и новых сообщениях.</p>
+            <a class="button button-primary" href="{{ url_for('telegram_setup') }}">Подключить Telegram</a>
+          {% endif %}
+          <details class="profile-notifications">
+            <summary>Настройки уведомлений</summary>
+            <form class="stack" method="post" action="{{ url_for('profile') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label class="check">
+                <input type="checkbox" name="telegram_messages" {{ 'checked' if g.user.telegram_messages }}>
+                Новые сообщения
+              </label>
+              <label class="check">
+                <input type="checkbox" name="telegram_draw" {{ 'checked' if g.user.telegram_draw }}>
+                Завершение жеребьёвки
+              </label>
+              <button class="button button-subtle" name="action" value="preferences">Сохранить</button>
+            </form>
+          </details>
+        {% elif not g.user.telegram_chat_id %}
+          <p>Откройте «Почту Санты» в Telegram.</p>
+          <a class="button button-subtle" href="{{ url_for('telegram_setup') }}">О подключении Telegram</a>
+        {% endif %}
+        {% if g.user.telegram_chat_id or advertising_consent %}
+          <form method="post" action="{{ url_for('profile') }}" class="profile-notifications telegram-management">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if g.user.telegram_chat_id %}
+              <button class="button button-subtle" name="action" value="telegram_disconnect">Отключить Telegram</button>
+            {% endif %}
+            {% if advertising_consent %}
+              <button class="button button-subtle" name="action" value="withdraw_advertising">Отозвать согласие на рекламу</button>
+            {% endif %}
+          </form>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+{% endblock %}

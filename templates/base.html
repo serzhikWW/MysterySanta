@@ -21,7 +21,14 @@
       <div class="nav-actions">
       {% if g.user %}
         <a class="nav-groups" href="{{ url_for('index') }}">Мои игры</a>
-        <span class="nav-name" title="{{ g.user.display_name }}">{{ g.user.display_name }}</span>
+        <a class="nav-profile" href="{{ url_for('profile') }}" aria-label="Настройки профиля"
+           {% if request.endpoint == 'profile' %}aria-current="page"{% endif %}>
+          <span class="profile-avatar" aria-hidden="true">
+            {% if g.user.has_avatar %}<img src="{{ url_for('profile_avatar') }}" alt="">
+            {% else %}{{ (g.user.display_name[:1] | upper)[:1] }}{% endif %}
+          </span>
+          <span class="nav-profile-text">{{ g.user.display_name }}</span>
+        </a>
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="button button-subtle">Выйти</button>
@@ -57,6 +64,7 @@
         <span class="footer-note">Студенческий проект ВШЭ</span>
       </div>
       <div class="footer-actions">
+        <a href="{{ url_for('legal_document', slug='privacy') }}">Политика обработки данных</a>
         <button type="button" class="garland-toggle" data-garland-toggle aria-pressed="true" hidden>Гирлянды</button>
         <a href="#top">Наверх <span aria-hidden="true">↑</span></a>
       </div>

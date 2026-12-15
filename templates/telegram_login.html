@@ -1,0 +1,16 @@
+{% extends "auth.html" %}
+{% from "telegram_auth_fields.html" import telegram_code_fields, telegram_begin_form %}
+{% block title %}Вход через Telegram{% endblock %}
+{% block auth_heading %}<h1>Войти через Telegram</h1>{% endblock %}
+{% block auth_form %}
+  <nav class="auth-tabs" aria-label="Вход и регистрация">
+    <a href="{{ url_for('login', invite=invite_token) }}">Вход по логину</a>
+    <a href="{{ url_for('register', invite=invite_token) }}">Регистрация</a>
+  </nav>
+  {{ telegram_begin_form('login', invite_token) }}
+  <form class="stack" method="post" action="{{ url_for('telegram_login', invite=invite_token) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ telegram_code_fields(telegram_ready) }}
+    <button class="button button-primary" type="submit" {{ 'disabled' if not telegram_ready }}>Войти через Telegram</button>
+  </form>
+{% endblock %}

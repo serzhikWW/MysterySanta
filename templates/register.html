@@ -1,7 +1,13 @@
 {% extends "auth.html" %}
+{% from "telegram_auth_fields.html" import telegram_code_fields, telegram_begin_form %}
 {% block title %}Регистрация{% endblock %}
-{% block auth_heading %}<h1>Создать аккаунт</h1>{% endblock %}
+{% block auth_heading %}<h1>Регистрация</h1>{% endblock %}
 {% block auth_form %}
+  <nav class="auth-tabs" aria-label="Вход и регистрация">
+    <a href="{{ url_for('login', invite=invite_token) }}">Вход</a>
+    <a href="{{ url_for('register', invite=invite_token) }}" aria-current="page">Регистрация</a>
+  </nav>
+  {{ telegram_begin_form('register', invite_token) }}
   <form class="stack" method="post" action="{{ url_for('register', invite=invite_token) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Имя в игре
@@ -9,17 +15,52 @@
     </label>
     <label>Логин
       <input name="username" value="{{ form.username }}" required minlength="3" maxlength="30"
-             pattern="[A-Za-z0-9_]{3,30}" autocomplete="username" autocapitalize="none" aria-describedby="login-hint">
+             pattern="[A-Za-z0-9_]{3,30}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="login-hint">
       <small id="login-hint">3–30 символов: латиница, цифры и «_».</small>
     </label>
     <label>Пароль
-      <input type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint">
+      <input type="password" name="password" required minlength="8" maxlength="256" autocomplete="new-password"
+             aria-describedby="password-hint">
       <small id="password-hint">Не менее 8 символов.</small>
     </label>
-    <label>Повторите пароль
-      <input type="password" name="confirm" required minlength="8" autocomplete="new-password">
-    </label>
-    <button type="submit" class="button button-primary">Создать аккаунт</button>
+    <div class="registration-consents">
+      <div class="consent-item">
+        <label class="consent-label">
+          <input type="checkbox" name="personal_data" required {{ 'checked' if form.personal_data }}>
+          <span>Согласен на обработку персональных данных для создания аккаунта и участия в игре</span>
+        </label>
+        <p class="consent-documents">
+          <a href="{{ url_for('legal_document', slug='personal-data') }}" target="_blank" rel="noopener">Текст согласия</a>
+        </p>
+      </div>
+      <div class="consent-item">
+        <label class="consent-label">
+          <input type="checkbox" name="privacy_policy" required {{ 'checked' if form.privacy_policy }}>
+          <span>Я ознакомился с политикой обработки персональных данных</span>
+        </label>
+        <p class="consent-documents">
+          <a href="{{ url_for('legal_document', slug='privacy') }}" target="_blank" rel="noopener">Политика обработки</a>
+        </p>
+      </div>
+      <div class="consent-item">
+        <label class="consent-label">
+          <input type="checkbox" name="advertising" {{ 'checked' if form.advertising }}>
+          <span>Согласен получать рекламные сообщения в Telegram о «Тайном Санте» <small>(необязательно)</small></span>
+        </label>
+        <p class="consent-documents">
+          <a href="{{ url_for('legal_document', slug='advertising') }}" target="_blank" rel="noopener">Условия рассылки в Telegram</a>
+        </p>
+      </div>
+    </div>
+    <fieldset class="consent-item stack telegram-registration">
+      <legend>Подтвердите Telegram</legend>
+      {{ telegram_code_fields(telegram_ready) }}
+      <label class="consent-label">
+        <input type="checkbox" name="telegram_alerts" aria-describedby="telegram-alerts-note" {{ 'checked' if form.telegram_alerts }}>
+        <span>Получать уведомления о жеребьёвке и новых сообщениях</span>
+      </label>
+      <p class="consent-note" id="telegram-alerts-note">Настройку можно изменить в профиле.</p>
+    </fieldset>
+    <button type="submit" class="button button-primary" {{ 'disabled' if not telegram_ready }}>Создать аккаунт</button>
   </form>
-  <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login', invite=invite_token) }}">Войти</a></p>
 {% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Подключить Telegram{% endblock %}
+{% block content %}
+  <div class="telegram-pair">
+    <a class="back-link" href="{{ url_for('profile') }}">Профиль</a>
+    <div class="surface telegram-pair-card">
+      <img class="telegram-pair-art" src="{{ url_for('static', filename='santa-post-welcome.jpg') }}"
+           width="640" height="360" alt="">
+      <section class="telegram-pair-content" aria-labelledby="telegram-pair-title">
+        <div class="telegram-heading">
+          <img src="{{ url_for('static', filename='santa-post-bot.png') }}" width="56" height="56" alt="">
+          <div>
+            <h1 id="telegram-pair-title">Почта Санты</h1>
+            <a href="{{ bot_url }}" target="_blank" rel="noopener noreferrer">@{{ bot_username or 'PochtaSantyBot' }}</a>
+          </div>
+          {% if g.user.telegram_chat_id %}
+            <span class="profile-verified"><span aria-hidden="true">✓</span> Подтверждён</span>
+          {% endif %}
+        </div>
+        {% if g.user.telegram_chat_id %}
+          <p>Telegram подключён. Выбранные уведомления будут приходить в личный чат с ботом.</p>
+          <a class="button button-primary" href="{{ url_for('profile', _anchor='profile-telegram') }}">Вернуться в профиль</a>
+        {% elif config.TELEGRAM_ENABLED and bot_username %}
+          <p>Подключите Telegram, чтобы узнать, когда откроется конверт или в чате появится сообщение.</p>
+          <ol class="telegram-pair-steps">
+            <li>
+              <h2>Откройте бота</h2>
+              <p>Нажмите «Старт» в Telegram. Бот пришлёт код в личный чат.</p>
+              <form action="{{ url_for('telegram_setup') }}" method="post" target="_blank" rel="noopener">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button-primary" name="action" value="telegram_open">Открыть бота в Telegram ↗</button>
+              </form>
+            </li>
+            <li>
+              <h2>Введите код из Telegram</h2>
+              <p>Скопируйте шесть цифр из сообщения. Код действует до 10 минут.</p>
+              <form class="stack" action="{{ url_for('telegram_setup') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label class="sr-only" for="telegram-code">Код из Telegram</label>
+                <input class="telegram-code" id="telegram-code" name="code" placeholder="000000" required
+                       inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+                <button class="button button-subtle" name="action" value="telegram_confirm">Подтвердить Telegram</button>
+              </form>
+            </li>
+          </ol>
+        {% else %}
+          <p>Как только на сервере подключат бота, здесь появится форма ввода кода.</p>
+          <a class="button button-primary" href="{{ bot_url }}" target="_blank" rel="noopener noreferrer">Открыть Почту Санты ↗</a>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+{% endblock %}

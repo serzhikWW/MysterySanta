@@ -4,9 +4,10 @@ import os
 import random
 import re
 import secrets
-from time import time
+from time import sleep, time
+from threading import Thread
 from http.client import HTTPException
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -20,6 +21,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from pickup_catalog import PROVIDERS, find_points
+from telegram_bot import (
+    TelegramBot, TelegramError, confirm_link, consume_auth_code, issue_auth_link, issue_link, start_link,
+)
 
 from flask import (
     Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for,
@@ -53,10 +57,16 @@ app.config.update(
     MAX_CONTENT_LENGTH=9 * 1024 * 1024,
     YANDEX_MAPS_API_KEY=os.getenv("YANDEX_MAPS_API_KEY", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=3),
+    SESSION_REFRESH_EACH_REQUEST=False,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
     WTF_CSRF_TIME_LIMIT=None,  # токен живёт столько же, сколько сессия
 )
+bot = TelegramBot()
+app.config["TELEGRAM_ENABLED"] = bot.enabled
+if bot.enabled and app.secret_key == "dev-only-insecure-key-change-me":
+    raise ValueError("Для привязки Telegram задайте SECRET_KEY.")
 csrf = CSRFProtect(app)
 app.jinja_env.globals["pickup_providers"] = PROVIDERS
 
@@ -70,6 +80,8 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
 BUDGET_PATTERN = re.compile(r"[0-9]{1,50}")
 MIN_PASSWORD = 8
+MAX_PASSWORD = 256
+LEGAL_VERSION = "2026-12-15"
 MIN_MEMBERS = 3
 DRAW_ATTEMPTS = 1000
 MAX_PICKUP_POINT = 300
@@ -168,7 +180,8 @@ def load_user():
     uid = session.get("user_id")
     if uid is not None:
         g.user = query_one(
-            "SELECT id, username, display_name FROM users WHERE id = %s", (uid,)
+            """SELECT id, username, display_name, telegram_chat_id, telegram_messages, telegram_draw,
+                      avatar IS NOT NULL AS has_avatar FROM users WHERE id = %s""", (uid,)
         )
         if g.user is None:
             session.clear()
@@ -178,6 +191,9 @@ def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if g.user is None:
+            if request.method == "GET" and request.endpoint in ("chat_santa", "chat_recipient", "group_detail"):
+                session.pop("pending_invite", None)
+                session["pending_page"] = [request.endpoint, kwargs["group_id"]]
             if request.endpoint != "index":
                 flash("Сначала войдите.", "warning")
             return redirect(url_for("login"))
@@ -186,18 +202,23 @@ def login_required(view):
 
 
 def login_user(user_id):
-    """Ротация сессии при входе, но с сохранением ожидающего инвайта."""
-    pending = session.get("pending_invite")
+    """Ротация сессии при входе с сохранением ожидающей ссылки."""
+    pending_page = session.get("pending_page")
     session.clear()
     session["user_id"] = user_id
-    if pending:
-        session["pending_invite"] = pending
+    session.permanent = True
+    if pending_page:
+        session["pending_page"] = pending_page
 
 
 def redirect_after_auth(invite_token=None):
     session.pop("pending_invite", None)
+    pending_page = session.pop("pending_page", None)
     if invite_token:
         return redirect(url_for("join", invite_token=invite_token))
+    if pending_page:
+        endpoint, group_id = pending_page
+        return redirect(url_for(endpoint, group_id=group_id))
     return redirect(url_for("index"))
 
 
@@ -279,45 +300,143 @@ def build_cycle(member_ids, excluded_pairs, attempts=DRAW_ATTEMPTS):
 # Авторизация
 # --------------------------------------------------------------------------- #
 
+def telegram_username():
+    if bot.username or not bot.enabled:
+        return bot.username
+    identity = query_one("SELECT username FROM telegram_bot_identity WHERE bot_id=%s", (bot.bot_id,))
+    return identity["username"] if identity else ""
+
+
+@app.post("/auth/telegram/<purpose>/begin")
+def telegram_auth_begin(purpose):
+    if purpose not in ("login", "register"):
+        abort(404)
+    invite_token, _ = auth_invitation()
+    if g.user:
+        return redirect_after_auth(invite_token)
+    username = telegram_username()
+    if not bot.enabled or not username:
+        flash("Telegram пока недоступен. Попробуйте чуть позже.", "error")
+        endpoint = "register" if purpose == "register" else "telegram_login"
+        return redirect(url_for(endpoint, invite=invite_token))
+
+    key = f"telegram_auth_{purpose}"
+    previous = session.get(key, {})
+    if previous.get("issued_at", 0) > time() - 15:
+        token = previous["token"]
+    else:
+        token = issue_auth_link(get_db(), app.secret_key, purpose, previous.get("token"))
+        session[key] = {"token": token, "issued_at": time()}
+    response = redirect(bot.link(token, username))
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.route("/login/telegram", methods=["GET", "POST"])
+def telegram_login():
+    invite_token, invitation = auth_invitation()
+    if g.user:
+        return redirect_after_auth(invite_token)
+    ready = bool(bot.enabled and telegram_username())
+    if request.method == "POST":
+        if not ready:
+            abort(503)
+        pending = session.get("telegram_auth_login", {})
+        with get_db().transaction():
+            chat_id = consume_auth_code(get_db(), app.secret_key, pending.get("token"), "login",
+                                       request.form.get("telegram_code", "").strip())
+            user = query_one("SELECT id FROM users WHERE telegram_chat_id=%s", (chat_id,)) if chat_id else None
+        if user:
+            login_user(user["id"])
+            flash("", "celebrate-login")
+            return redirect_after_auth(invite_token)
+        if chat_id:
+            session.pop("telegram_auth_login", None)
+            flash("Этот Telegram ещё не связан с аккаунтом. Зарегистрируйтесь или привяжите его в профиле.", "error")
+        else:
+            flash("Код неверный или истёк. Откройте бота и запросите новый код.", "error")
+    return render_template("telegram_login.html", invitation=invitation, invite_token=invite_token,
+                           telegram_ready=ready)
+
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     invite_token, invitation = auth_invitation()
     if g.user:
         return redirect_after_auth(invite_token)
-    form = {"username": "", "display_name": ""}
+    telegram_ready = bool(bot.enabled and telegram_username())
+    form = {"username": "", "display_name": "", "personal_data": False, "privacy_policy": False,
+            "advertising": False, "telegram_alerts": False}
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         display_name = request.form.get("display_name", "").strip()
         password = request.form.get("password", "")
-        confirm = request.form.get("confirm", "")
-        form = {"username": username, "display_name": display_name}
+        personal_data = request.form.get("personal_data") == "on"
+        privacy_policy = request.form.get("privacy_policy") == "on"
+        telegram_code = request.form.get("telegram_code", "").strip()
+        advertising = request.form.get("advertising") == "on"
+        telegram_alerts = request.form.get("telegram_alerts") == "on"
+        form = {"username": username, "display_name": display_name,
+                "personal_data": personal_data, "privacy_policy": privacy_policy,
+                "advertising": advertising, "telegram_alerts": telegram_alerts}
 
         errors = []
-        if not USERNAME_RE.match(username):
+        if not USERNAME_RE.fullmatch(username):
             errors.append("Логин: 3–30 символов, только латиница, цифры и «_».")
         if not 1 <= len(display_name) <= 50:
-            errors.append("Имя: от 1 до 50 символов.")
-        if len(password) < MIN_PASSWORD:
-            errors.append(f"Пароль должен быть не короче {MIN_PASSWORD} символов.")
-        if password != confirm:
-            errors.append("Пароли не совпадают.")
+            errors.append("Имя должно содержать от 1 до 50 символов.")
+        if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+            errors.append(f"Пароль должен содержать от {MIN_PASSWORD} до {MAX_PASSWORD} символов.")
+        if not personal_data:
+            errors.append("Для регистрации подтвердите согласие на обработку персональных данных.")
+
+        if not privacy_policy:
+            errors.append("Подтвердите, что вы ознакомились с политикой обработки данных.")
+        if not telegram_ready:
+            errors.append("Telegram пока недоступен. Регистрация откроется, когда бот подключится.")
+        elif not re.fullmatch(r"[0-9]{6}", telegram_code):
+            errors.append("Введите шестизначный код из Telegram.")
 
         if not errors:
+            pending = session.get("telegram_auth_register", {})
+            password_hash = generate_password_hash(password)
+            user = None
             try:
-                cur = get_db().execute(
-                    "INSERT INTO users (username, display_name, password_hash) VALUES (%s, %s, %s) RETURNING id",
-                    (username, display_name, generate_password_hash(password)),
-                )
-            except psycopg.errors.UniqueViolation:
-                errors.append("Такой логин уже занят.")
+                with get_db().transaction():
+                    chat_id = consume_auth_code(get_db(), app.secret_key, pending.get("token"),
+                                                "register", telegram_code)
+                    if chat_id is None:
+                        errors.append("Код Telegram неверный или истёк. Запросите новый код у бота.")
+                    else:
+                        user = query_one(
+                            """INSERT INTO users (username, display_name, password_hash,
+                                                  telegram_chat_id, telegram_messages, telegram_draw)
+                               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+                            (username, display_name, password_hash, chat_id, telegram_alerts, telegram_alerts),
+                        )
+                        purposes = ["personal_data", "privacy_policy"]
+                        if advertising:
+                            purposes.append("advertising")
+                        get_db().execute(
+                            """INSERT INTO user_consents (user_id, purpose, version)
+                               SELECT %s, purpose, %s FROM unnest(%s::text[]) AS purpose""",
+                            (user["id"], LEGAL_VERSION, purposes),
+                        )
+            except psycopg.errors.UniqueViolation as error:
+                if error.diag.constraint_name == "users_telegram_chat_id_key":
+                    errors.append("Этот Telegram уже связан с аккаунтом. Войдите через Telegram.")
+                else:
+                    errors.append("Такой логин уже занят.")
             else:
-                login_user(cur.fetchone()["id"])
-                flash(f"Добро пожаловать, {display_name}!", "celebrate-registration")
-                return redirect_after_auth(invite_token)
-        for e in errors:
-            flash(e, "error")
-    return render_template("register.html", form=form, invitation=invitation,
-                           invite_token=invite_token)
+                if user:
+                    login_user(user["id"])
+                    flash(f"Добро пожаловать, {display_name}!", "celebrate-registration")
+                    return redirect_after_auth(invite_token)
+        for error in errors:
+            flash(error, "error")
+    return render_template("register.html", form=form, invitation=invitation, invite_token=invite_token,
+                           telegram_ready=telegram_ready)
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -325,21 +444,158 @@ def login():
     invite_token, invitation = auth_invitation()
     if g.user:
         return redirect_after_auth(invite_token)
-    username = ""
+    identifier = ""
     if request.method == "POST":
-        username = request.form.get("username", "").strip()
+        identifier = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        user = query_one(
-            "SELECT id, password_hash FROM users WHERE lower(username COLLATE \"C\") = lower(%s COLLATE \"C\")", (username,)
-        )
-        ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password)
-        if user and ok:
+        user = None
+        if "@" in identifier and len(identifier) <= 254:
+            user = query_one("SELECT id, password_hash FROM users WHERE email = %s", (identifier.lower(),))
+        elif USERNAME_RE.fullmatch(identifier):
+            user = query_one(
+                'SELECT id, password_hash FROM users WHERE lower(username COLLATE "C") = lower(%s COLLATE "C")',
+                (identifier,),
+            )
+        password_hash = user["password_hash"] if user else None
+        if len(password) <= MAX_PASSWORD and check_password_hash(password_hash or _DUMMY_HASH, password) and password_hash:
             login_user(user["id"])
             flash("", "celebrate-login")
             return redirect_after_auth(invite_token)
         flash("Неверный логин или пароль.", "error")
-    return render_template("login.html", username=username, invitation=invitation,
-                           invite_token=invite_token)
+    return render_template("login.html", username=identifier, invitation=invitation, invite_token=invite_token)
+
+
+PUBLIC_DOCUMENTS = {
+    "privacy": ("Политика обработки персональных данных", "privacy.html"),
+    "personal-data": ("Согласие на обработку персональных данных", "personal_data.html"),
+    "advertising": ("Согласие на получение рекламы", "advertising.html"),
+}
+
+
+@app.get("/documents/<slug>")
+def legal_document(slug):
+    document = PUBLIC_DOCUMENTS.get(slug)
+    if document is None:
+        abort(404)
+    title, template = document
+    operator = {field: os.getenv(f"LEGAL_{field.upper()}", "").strip()
+                for field in ("operator", "address", "contact", "hosting", "telegram_provider", "transfer", "retention")}
+    return render_template(f"legal/{template}", title=title, operator=operator,
+                           draft=not all(operator.values()), version=LEGAL_VERSION)
+
+
+@app.route("/profile/telegram", methods=["GET", "POST"], endpoint="telegram_setup")
+@app.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    owner = g.user["id"]
+    setup = request.endpoint == "telegram_setup"
+    bot_username = telegram_username()
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "name":
+            name = request.form.get("display_name", "").strip()
+            if not 1 <= len(name) <= 50:
+                flash("Имя должно содержать от 1 до 50 символов.", "error")
+            else:
+                get_db().execute("UPDATE users SET display_name = %s WHERE id = %s", (name, owner))
+                flash("Имя сохранено.", "success")
+            return redirect(url_for("profile"))
+        if action == "avatar":
+            photo = request.files.get("avatar")
+            if not photo:
+                flash("Выберите фото в формате JPEG или PNG.", "error")
+            else:
+                try:
+                    avatar = _clean_image(photo, avatar=True)
+                except ValueError as error:
+                    flash(str(error), "error")
+                else:
+                    get_db().execute("UPDATE users SET avatar = %s WHERE id = %s", (avatar, owner))
+                    flash("Фото профиля обновлено.", "success")
+            return redirect(url_for("profile", photo=1))
+        if action == "remove_avatar":
+            get_db().execute("UPDATE users SET avatar = NULL WHERE id = %s", (owner,))
+            flash("Фото профиля удалено.", "success")
+            return redirect(url_for("profile"))
+        if action == "withdraw_advertising":
+            get_db().execute(
+                """UPDATE user_consents SET withdrawn_at = now()
+                    WHERE user_id = %s AND purpose = 'advertising' AND withdrawn_at IS NULL""",
+                (owner,),
+            )
+            flash("Согласие на рекламные сообщения отозвано.", "success")
+            return redirect(url_for("profile"))
+        if action == "telegram_disconnect":
+            with get_db().transaction():
+                get_db().execute("UPDATE users SET telegram_chat_id=NULL WHERE id=%s", (owner,))
+                get_db().execute("DELETE FROM telegram_links WHERE user_id=%s", (owner,))
+                get_db().execute("DELETE FROM telegram_notifications WHERE user_id=%s", (owner,))
+                get_db().execute(
+                    """UPDATE user_consents SET withdrawn_at=now()
+                        WHERE user_id=%s AND purpose='advertising' AND withdrawn_at IS NULL""", (owner,),
+                )
+            session.pop("telegram_link", None)
+            flash("Telegram отключён.", "success")
+            return redirect(url_for("profile", _anchor="profile-telegram"))
+        if not app.config["TELEGRAM_ENABLED"]:
+            abort(400)
+        if action == "preferences":
+            get_db().execute("UPDATE users SET telegram_messages=%s, telegram_draw=%s WHERE id=%s",
+                             (request.form.get("telegram_messages") == "on",
+                              request.form.get("telegram_draw") == "on", owner))
+            flash("Настройки уведомлений сохранены.", "success")
+        elif action in ("telegram_begin", "telegram_open") and bot_username and not g.user["telegram_chat_id"]:
+            token = issue_link(get_db(), app.secret_key, owner)
+            if token:
+                session["telegram_link"] = {"token": token, "expires": time() + 600}
+            elif action == "telegram_open":
+                pending = session.get("telegram_link", {})
+                if pending.get("expires", 0) > time():
+                    token = pending["token"]
+            if token and action == "telegram_open":
+                return redirect(bot.link(token) if bot.username else bot.link(token, bot_username))
+            if not token:
+                flash("Новую ссылку можно создать через 15 секунд.", "warning")
+        elif action == "telegram_confirm" and not g.user["telegram_chat_id"]:
+            try:
+                confirmed = confirm_link(get_db(), app.secret_key, owner, request.form.get("code", "").strip())
+            except psycopg.errors.UniqueViolation:
+                flash("Этот Telegram уже связан с другим аккаунтом.", "error")
+            else:
+                if confirmed:
+                    session.pop("telegram_link", None)
+                    flash("Telegram подтверждён.", "success")
+                else:
+                    flash("Код неверен или истёк. Проверьте его или создайте новую ссылку.", "error")
+        else:
+            abort(400)
+        return redirect(url_for("telegram_setup") if setup else url_for("profile", _anchor="profile-telegram"))
+
+    advertising_consent = query_one(
+        """SELECT id FROM user_consents WHERE user_id=%s AND purpose='advertising'
+            AND version=%s AND withdrawn_at IS NULL""", (owner, LEGAL_VERSION),
+    )
+    response = app.make_response(render_template(
+        "telegram_setup.html" if setup else "profile.html",
+        bot_username=bot_username, bot_url=f"https://t.me/{bot_username or 'PochtaSantyBot'}",
+        advertising_consent=advertising_consent,
+    ))
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.get("/profile/avatar")
+@login_required
+def profile_avatar():
+    row = query_one("SELECT avatar FROM users WHERE id = %s", (g.user["id"],))
+    if not row or not row["avatar"]:
+        abort(404)
+    response = send_file(BytesIO(row["avatar"]), mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.route("/logout", methods=["POST"])
@@ -678,6 +934,14 @@ def draw(group_id):
                         """UPDATE "groups" SET status = 'drawn' WHERE id = %s AND status = 'open'""",
                         (group_id,),
                     )
+                    if app.config["TELEGRAM_ENABLED"]:
+                        db.execute(
+                            """INSERT INTO telegram_notifications (user_id, group_id, destination)
+                               SELECT id, %s, 'group_detail' FROM users
+                                WHERE id = ANY(%s) AND telegram_chat_id IS NOT NULL AND telegram_draw
+                               ON CONFLICT DO NOTHING""",
+                            (group_id, member_ids),
+                        )
                     result = "ok"
 
     messages = {
@@ -699,7 +963,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
 
 
-def _chat_image(upload):
+def _clean_image(upload, *, avatar=False):
     raw = upload.read(MAX_IMAGE_BYTES + 1)
     if len(raw) > MAX_IMAGE_BYTES:
         raise ValueError("Можно отправить изображение размером до 8 МБ.")
@@ -712,7 +976,10 @@ def _chat_image(upload):
             fmt = img.format
             upright = ImageOps.exif_transpose(img)
             mode = "RGBA" if fmt == "PNG" and upright.has_transparency_data else "RGB"
-            clean = upright.convert(mode)
+            clean = upright.convert("RGB" if avatar else mode)
+            if avatar:
+                clean = ImageOps.fit(clean, (384, 384), method=Image.Resampling.LANCZOS)
+                fmt = "JPEG"
             clean.info.clear()
             output = BytesIO()
             clean.save(output, format=fmt, **({"quality": 95} if fmt == "JPEG" else {}))
@@ -733,15 +1000,140 @@ def _send_message(group_id, santa_id, recipient_id, from_santa):
         flash("Введите сообщение или прикрепите изображение.", "error")
         return
     try:
-        image = _chat_image(upload) if upload else None
+        image = _clean_image(upload) if upload else None
     except ValueError as exc:
         flash(str(exc), "error")
         return
-    get_db().execute(
-        """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text, image)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (group_id, santa_id, recipient_id, from_santa, text, image),
+    db = get_db()
+    with db.transaction():
+        db.execute(
+            """INSERT INTO messages (group_id, santa_id, recipient_id, from_santa, text, image)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (group_id, santa_id, recipient_id, from_santa, text, image),
+        )
+        if app.config["TELEGRAM_ENABLED"]:
+            target, chat = (recipient_id, "chat_santa") if from_santa else (santa_id, "chat_recipient")
+            db.execute(
+                """INSERT INTO telegram_notifications (user_id, group_id, destination)
+                   SELECT id, %s, %s FROM users WHERE id = %s AND telegram_chat_id IS NOT NULL AND telegram_messages
+                   ON CONFLICT (user_id, group_id, destination) DO UPDATE
+                   SET queued_at = now(), available_at = now(), attempts = 0, done = FALSE
+                   WHERE telegram_notifications.done AND telegram_notifications.queued_at <= now() - interval '15 minutes'""",
+                (group_id, chat, target),
+            )
+
+
+def deliver_notification():
+    task = query_one(
+        """WITH due AS (
+               SELECT user_id, group_id, destination FROM telegram_notifications
+                WHERE NOT done AND available_at <= now()
+                ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED
+           )
+           UPDATE telegram_notifications q
+              SET attempts = attempts + 1, available_at = now() + interval '2 minutes'
+             FROM due WHERE (q.user_id, q.group_id, q.destination) = (due.user_id, due.group_id, due.destination)
+          RETURNING q.user_id, q.group_id, q.destination, q.attempts"""
     )
+    if task is None:
+        return False
+    is_draw = task["destination"] == "group_detail"
+    target = query_one(
+        """SELECT telegram_chat_id FROM users WHERE id=%s
+            AND CASE WHEN %s THEN telegram_draw ELSE telegram_messages END""",
+        (task["user_id"], is_draw),
+    )
+    delivered = True
+    retry_delay = 0
+    if target and target["telegram_chat_id"] and task["attempts"] <= 5:
+        path = app.url_map.bind("localhost").build(task["destination"], {"group_id": task["group_id"]})
+        text = "Жеребьёвка прошла! В игре вас ждёт конверт с именем получателя." if is_draw else "У вас новое сообщение в Тайном Санте."
+        try:
+            bot.send(target["telegram_chat_id"], text, url=f"{bot.origin}{path}" if bot.origin else None,
+                     label="Открыть игру" if is_draw else "Открыть чат")
+        except TelegramError as error:
+            delivered = error.status == 403
+            retry_delay = max(error.retry_after, 5 * 2 ** (task["attempts"] - 1))
+            app.logger.warning("Уведомление Telegram не доставлено (попытка %s, HTTP %s).",
+                               task["attempts"], error.status or "—")
+
+    get_db().execute(
+        """UPDATE telegram_notifications SET done=%s, available_at=now() + make_interval(secs => %s)
+            WHERE user_id=%s AND group_id=%s AND destination=%s AND attempts=%s""",
+        (delivered or task["attempts"] >= 5, retry_delay, task["user_id"], task["group_id"], task["destination"], task["attempts"]),
+    )
+    return True
+
+
+def notification_worker():
+    while True:
+        try:
+            with app.app_context():
+                if deliver_notification():
+                    continue
+            sleep(1)
+        except psycopg.OperationalError:
+            app.logger.warning("Очередь Telegram временно недоступна.")
+            sleep(3)
+
+
+@app.cli.command("telegram-check")
+def telegram_check():
+    if not bot.enabled:
+        raise RuntimeError("Настройте токен или ретранслятор Telegram.")
+    username = bot.identity()
+    pending_webhook = bool(bot.call("getWebhookInfo", {}).get("url"))
+    print(f"Telegram отвечает. Бот @{username}. Прокси: {'включён' if bot.proxy else 'нет'}. Ретранслятор: {'да' if bot.relay else 'нет'}.", flush=True)
+    if pending_webhook:
+        raise RuntimeError("Для long polling отключите webhook этого бота.")
+
+
+@app.cli.command("telegram-worker")
+def telegram_worker():
+    if not bot.enabled:
+        raise RuntimeError("Настройте токен или ретранслятор Telegram.")
+    while True:
+        try:
+            username = bot.identity()
+            if bot.bot_id is not None:
+                with app.app_context():
+                    get_db().execute(
+                        """INSERT INTO telegram_bot_identity (bot_id, username) VALUES (%s, %s)
+                           ON CONFLICT (bot_id) DO UPDATE SET username=EXCLUDED.username""",
+                        (bot.bot_id, username),
+                    )
+            break
+        except TelegramError as error:
+            if error.status in (401, 404):
+                raise RuntimeError("Telegram отклонил токен бота.") from None
+            app.logger.warning("Не удалось подключиться к Telegram (HTTP %s).", error.status or "—")
+            sleep(max(3, error.retry_after))
+        except psycopg.OperationalError:
+            app.logger.warning("База Telegram временно недоступна.")
+            sleep(3)
+    print(f"Telegram подключён. Бот @{username}. Прокси: {'включён' if bot.proxy else 'нет'}. Ретранслятор: {'да' if bot.relay else 'нет'}.", flush=True)
+    sender = Thread(target=notification_worker, name="telegram-notifications", daemon=True)
+    sender.start()
+    offset = 0
+    while sender.is_alive():
+        try:
+            for update in bot.updates(offset):
+                with app.app_context():
+                    try:
+                        start_link(get_db(), app.secret_key, bot, update.get("message", {}))
+                    except TelegramError:
+                        app.logger.warning("Telegram не принял ответ бота. Пользователь может повторить запрос.")
+                offset = update["update_id"] + 1
+        except TelegramError as error:
+            if error.status == 409:
+                app.logger.warning("Конфликт Telegram. Проверьте webhook и запущен ли второй процесс для этого бота.")
+            else:
+                app.logger.warning("Long polling Telegram временно недоступен (HTTP %s).", error.status or "—")
+            sleep(max(3, error.retry_after))
+        except psycopg.OperationalError:
+            app.logger.warning("База Telegram временно недоступна.")
+            sleep(3)
+    raise RuntimeError("Обработчик очереди Telegram остановился.")
 
 
 @app.get("/groups/<int:group_id>/chat/images/<int:message_id>")

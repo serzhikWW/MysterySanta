@@ -7,6 +7,13 @@
     <a href="{{ url_for('group_new') }}" class="button button-primary">Создать игру</a>
   </header>
 
+  {% if config.TELEGRAM_ENABLED and not g.user.telegram_chat_id %}
+    <aside class="profile-verify-note">
+      <p>Подключите «Почту Санты» для уведомлений о жеребьёвке и чате.</p>
+      <a class="button button-subtle" href="{{ url_for('telegram_setup') }}">Подключить Telegram</a>
+    </aside>
+  {% endif %}
+
   <details class="postal-join-panel" {% if invite_error %}open{% endif %}>
     <summary class="button button-subtle" id="paste-title">Присоединиться по ссылке</summary>
     <form method="post" action="{{ url_for('index') }}">

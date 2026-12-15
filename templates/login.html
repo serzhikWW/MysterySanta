@@ -2,15 +2,22 @@
 {% block title %}Вход{% endblock %}
 {% block auth_heading %}<h1>Войти</h1>{% endblock %}
 {% block auth_form %}
+  <nav class="auth-tabs" aria-label="Вход и регистрация">
+    <a href="{{ url_for('login', invite=invite_token) }}" aria-current="page">Вход</a>
+    <a href="{{ url_for('register', invite=invite_token) }}">Регистрация</a>
+  </nav>
   <form class="stack" method="post" action="{{ url_for('login', invite=invite_token) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Логин
-      <input name="username" value="{{ username }}" required autocomplete="username" autocapitalize="none">
+      <input name="username" value="{{ username }}" required maxlength="254" autocomplete="username"
+             autocapitalize="none" spellcheck="false">
     </label>
     <label>Пароль
-      <input type="password" name="password" required autocomplete="current-password">
+      <input type="password" name="password" required maxlength="256" autocomplete="current-password">
     </label>
     <button type="submit" class="button button-primary">Войти</button>
   </form>
-  <p class="auth-switch">Первый раз? <a href="{{ url_for('register', invite=invite_token) }}">Создать аккаунт</a></p>
+  {% if config.TELEGRAM_ENABLED %}
+    <a class="button button-subtle" href="{{ url_for('telegram_login', invite=invite_token) }}">Войти через Telegram</a>
+  {% endif %}
 {% endblock %}

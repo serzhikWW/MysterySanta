@@ -18,7 +18,7 @@ services:
     build: .
     image: mystery-santa:latest
     restart: unless-stopped
-    environment:
+    environment: &web-environment
       SECRET_KEY: ${SECRET_KEY:?Задайте SECRET_KEY в файле .env}
       PGHOST: db
       PGUSER: santa
@@ -26,12 +26,38 @@ services:
       SESSION_COOKIE_SECURE: "1"
       TRUST_PROXY: "1"
       YANDEX_MAPS_API_KEY: ${YANDEX_MAPS_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_RELAY_URL: ${TELEGRAM_RELAY_URL:-}
+      TELEGRAM_RELAY_SECRET: ${TELEGRAM_RELAY_SECRET:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      LEGAL_OPERATOR: ${LEGAL_OPERATOR:-}
+      LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
+      LEGAL_CONTACT: ${LEGAL_CONTACT:-}
+      LEGAL_HOSTING: ${LEGAL_HOSTING:-}
+      LEGAL_TELEGRAM_PROVIDER: ${LEGAL_TELEGRAM_PROVIDER:-}
+      LEGAL_TRANSFER: ${LEGAL_TRANSFER:-}
+      LEGAL_RETENTION: ${LEGAL_RETENTION:-}
     depends_on:
       db:
         condition: service_healthy
     # Наружу порт не публикуется — доступ только через Caddy
     expose:
       - "8000"
+
+  telegram:
+    image: mystery-santa:latest
+    profiles: ["telegram"]
+    command: ["flask", "--app", "app", "telegram-worker"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    environment:
+      <<: *web-environment
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-${HTTPS_PROXY:-}}
+    depends_on:
+      web:
+        condition: service_healthy
 
   caddy:
     image: caddy:2.8.4
