@@ -105,9 +105,11 @@ class TelegramBot:
         # Ошибка HTTP может содержать URL с токеном. Не выводим её в лог.
         raise TelegramError(status, max(0, retry_after)) from None
 
-    def send(self, chat_id, text, *, url=None, label=None):
+    def send(self, chat_id, text, *, url=None, label=None, copy_text=None):
         payload = {"chat_id": chat_id, "text": text}
-        if url:
+        if copy_text is not None:
+            payload["reply_markup"] = {"inline_keyboard": [[{"text": label, "copy_text": {"text": copy_text}}]]}
+        elif url:
             payload["reply_markup"] = {"inline_keyboard": [[{"text": label, "url": url}]]}
         return self.call("sendMessage", payload)
 
@@ -200,7 +202,8 @@ def start_link(db, secret, bot, message):
         bot.send(chat_id, "Ссылка уже использована или истекла. Запросите новый код на сайте.")
         return
     try:
-        bot.send(chat_id, f"Код Почты Санты: {code}\nВведите его на сайте, чтобы подтвердить действие. Код действует до истечения ссылки.")
+        bot.send(chat_id, f"Код Почты Санты: {code}\nВведите его на сайте, чтобы подтвердить действие. Код действует до истечения ссылки.",
+                 label="Скопировать код", copy_text=code)
     except TelegramError:
         db.execute(f"UPDATE {table} SET chat_id=NULL, code_hash=NULL WHERE token_hash=%s", (token_hash,))
         raise

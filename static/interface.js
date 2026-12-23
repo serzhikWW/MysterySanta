@@ -1,20 +1,28 @@
 "use strict";
 
-const copyButton = document.querySelector("[data-copy]");
-
-if (copyButton) {
-  const field = document.getElementById(copyButton.dataset.copy);
-  const status = document.querySelector("[data-copy-status]");
+for (const copyButton of document.querySelectorAll("[data-copy]")) {
+  const field = copyButton.dataset.copy ? document.getElementById(copyButton.dataset.copy) : null;
+  const status = copyButton.closest("[data-copy-region]").querySelector("[data-copy-status]");
   copyButton.hidden = false;
 
   copyButton.addEventListener("click", async () => {
+    const text = field ? field.value : copyButton.textContent.trim();
     try {
-      await navigator.clipboard.writeText(field.value);
-      status.textContent = "Ссылка скопирована.";
+      await navigator.clipboard.writeText(text);
+      status.textContent = field ? "Ссылка скопирована." : "Адрес скопирован.";
     } catch {
-      field.focus();
-      field.select();
-      status.textContent = "Ссылка выделена. Скопируйте её вручную.";
+      if (field) {
+        field.focus();
+        field.select();
+        status.textContent = "Ссылка выделена. Скопируйте её вручную.";
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(copyButton);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = "Адрес выделен. Скопируйте его вручную.";
+      }
     }
   });
 }

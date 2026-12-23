@@ -1,3 +1,13 @@
+{% macro copy_pickup_address(address) %}
+<div data-copy-region>
+  <p class="wish-note">
+    <button type="button" class="pickup-address-copy" data-copy
+            aria-label="Скопировать адрес ПВЗ {{ address }}" title="Скопировать адрес">{{ address }}</button>
+  </p>
+  <p class="copy-status" role="status" data-copy-status></p>
+</div>
+{% endmacro %}
+
 {% macro pickup_field(value, coords, points) %}
 <div class="pickup-options">
   <h3>Удобные пункты выдачи <span class="optional">(по желанию)</span></h3>

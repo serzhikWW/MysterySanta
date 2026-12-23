@@ -216,6 +216,19 @@ input:not([type="hidden"]), textarea, select { border-radius: .5rem; }
 .postal-recipient .postal-recipient-long { font-size: clamp(.9rem, 2.75vw, 1.45rem); }
 .postal-result-letter { display: grid; gap: .65rem; padding: clamp(1rem, 3vw, 1.65rem); }
 .postal-result-letter .wish-note { margin: 0; overflow-wrap: anywhere; }
+.pickup-address-copy {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  text-decoration: underline dotted;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
 .postal-chat-art { width: min(26%, 9rem); }
 .chat, .chat-tabs { border-radius: .8rem; }
 

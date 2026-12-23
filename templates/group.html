@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "pickup_point.html" import pickup_field %}
+{% from "pickup_point.html" import pickup_field, copy_pickup_address %}
 {% block title %}{{ group.title }}{% endblock %}
 {% block content %}
 <div class="postal-room">
@@ -38,7 +38,7 @@
         <button type="submit" class="button button-subtle">Сохранить ПВЗ</button>
       </form>
       {% include "members.html" %}
-      <section class="surface" aria-labelledby="invite-title">
+      <section class="surface" aria-labelledby="invite-title" data-copy-region>
         <h2 id="invite-title">Пригласить участников</h2>
         <p>Отправьте ссылку тем, кто будет участвовать. После жеребьёвки набор закроется.</p>
         <div class="copy-row">
@@ -136,7 +136,7 @@
             {% for provider, title in pickup_providers.items() if provider in recipient.provider_points %}
               {% set point = recipient.provider_points[provider] %}
               <h3>{{ title }}</h3>
-              {% if point.address %}<p class="wish-note">{{ point.address }}</p>{% endif %}
+              {% if point.address %}{{ copy_pickup_address(point.address) }}{% endif %}
               {% if point.coords %}
                 {% set lat, lon = point.coords.split(',') %}
                 <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://yandex.ru/maps/?ll={{ lon }},{{ lat }}&amp;z=18&amp;pt={{ lon }},{{ lat }},pm2rdm">Открыть {{ title }} на карте</a>
@@ -144,7 +144,7 @@
             {% endfor %}
             {% if recipient.pickup_point or recipient.pickup_coords %}
               <h2>ПВЗ получателя</h2>
-              {% if recipient.pickup_point %}<p class="wish-note">{{ recipient.pickup_point }}</p>{% endif %}
+              {% if recipient.pickup_point %}{{ copy_pickup_address(recipient.pickup_point) }}{% endif %}
               {% if recipient.pickup_coords %}
                 {% set lat, lon = recipient.pickup_coords.split(',') %}
                 <a class="button button-subtle" target="_blank" rel="noreferrer" href="https://yandex.ru/maps/?ll={{ lon }},{{ lat }}&amp;z=18&amp;pt={{ lon }},{{ lat }},pm2rdm">Открыть ПВЗ на карте</a>
