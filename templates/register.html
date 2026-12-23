@@ -42,15 +42,6 @@
           <a href="{{ url_for('legal_document', slug='privacy') }}" target="_blank" rel="noopener">Политика обработки</a>
         </p>
       </div>
-      <div class="consent-item">
-        <label class="consent-label">
-          <input type="checkbox" name="advertising" {{ 'checked' if form.advertising }}>
-          <span>Согласен получать рекламные сообщения в Telegram о «Тайном Санте» <small>(необязательно)</small></span>
-        </label>
-        <p class="consent-documents">
-          <a href="{{ url_for('legal_document', slug='advertising') }}" target="_blank" rel="noopener">Условия рассылки в Telegram</a>
-        </p>
-      </div>
     </div>
     <fieldset class="consent-item stack telegram-registration">
       <legend>Подтвердите Telegram</legend>

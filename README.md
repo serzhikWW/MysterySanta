@@ -83,44 +83,69 @@ flask --app app run --debug
 
 ## Деплой на VPS в Docker
 
-Контейнер `caddy` принимает HTTPS, `web` запускает Flask через gunicorn, а `db` хранит PostgreSQL в томе `postgres-data`.
+Контейнер `caddy` принимает HTTPS, `web` запускает Flask через Gunicorn,
+`db` хранит PostgreSQL в томе `postgres-data`, `telegram` получает команды бота
+и отправляет уведомления. Наружу публикуются только порты Caddy. Журналы каждого
+контейнера ротируются по 10 МБ с хранением до трёх файлов.
 
-1. **Подготовка сервера** (Ubuntu/Debian): установите Docker по официальной инструкции
-   https://docs.docker.com/engine/install/ — вместе с ним ставится `docker compose`.
-   Откройте порты 80 и 443 (например, `ufw allow 80,443/tcp`).
+1. На VPS с Debian 12 установите [Docker Engine и плагин Compose](https://docs.docker.com/engine/install/debian/).
+   Для сайта откройте входящие порты `80/tcp` и `443/tcp`. В DNS направьте A-запись
+   домена на публичный IPv4 VPS. Если есть AAAA-запись, она должна указывать на IPv6 этого VPS.
+   [Настройка HTTPS в Caddy](https://caddyserver.com/docs/quick-starts/https)
 
-2. **Домен.** Создайте A-запись (например, `santa.example.com`) на IP сервера.
-   Она должна заработать до первого запуска — иначе Caddy не получит сертификат.
-
-3. **Код и настройки:**
+2. Загрузите ветку `no_ads` на сервер. Если она опубликована в Git:
    ```bash
-   git clone https://github.com/<you>/MysterySanta.git && cd MysterySanta
-   cp .env.example .env
-   python3 -c "import secrets; print(secrets.token_hex(32))"   # вставьте в SECRET_KEY
-   nano .env                                                   # SECRET_KEY, POSTGRES_PASSWORD и DOMAIN
+   git clone --single-branch --branch no_ads https://github.com/serzhikWW/MysterySanta.git
+   cd MysterySanta
    ```
-
-4. **Запуск:**
+   Для локальной ветки можно передать подготовленный архив исходников на VPS и распаковать
+   его командой `tar -xzf mysterysanta-no_ads.tar.gz`, затем перейти в каталог `MysterySanta`.
+   На первом запуске создайте файл настроек:
    ```bash
-   docker compose up -d --build
-   docker compose ps          # web должен быть healthy
-   docker compose logs -f     # логи (Ctrl+C — выйти)
+   install -m 600 deploy/vps.env.example .env
+   nano .env
    ```
-   Откройте `https://santa.example.com`.
+   На первом запуске задайте `DOMAIN`, `PUBLIC_BASE_URL=https://ваш-домен`, новые `SECRET_KEY`
+   и `POSTGRES_PASSWORD`, а также `TELEGRAM_BOT_TOKEN`. Готовые публичные реквизиты
+   и правила хранения укажите в `LEGAL_*`. Файл `.env` с секретами остаётся на VPS.
 
-**Обновление:**
+3. Соберите образ и проверьте PostgreSQL, Flask и доступ к Telegram с VPS:
+   ```bash
+   docker compose build web
+   docker compose up -d --wait db web
+   docker compose --profile telegram run --rm --no-deps telegram flask --app app telegram-check
+   ```
+   При сбое прямого доступа можно повторить проверку с [ретранслятором](#cloudflare-worker).
+   Если он используется, учтите этот маршрут данных в политике.
+
+4. Когда документы готовы и DNS указывает на VPS, остановите прежний обработчик этого бота.
+   На машине, где он сейчас работает, для Docker используйте `docker compose --profile telegram stop telegram`.
+   Затем на VPS запустите весь стек и проверьте HTTPS и бота:
+   ```bash
+   docker compose --profile telegram up -d --wait
+   docker compose --profile telegram ps
+   docker compose --profile telegram logs --tail 30 caddy telegram
+   curl -fsS https://ваш-домен/healthz
+   ```
+   На сайте проверьте получение кода через Telegram и включение уведомлений в профиле.
+
+**Обновление Git-копии**
 ```bash
-git pull && docker compose up -d --build
+git pull --ff-only
+docker compose build web
+docker compose --profile telegram up -d --wait
 ```
 
 **Бэкап базы** (Bash):
 ```bash
-docker compose exec -T db pg_dump -U santa -Fc santa > santa.dump
+install -d -m 700 "$HOME/mystery-santa-backups"
+umask 077
+docker compose exec -T db pg_dump -U santa -Fc santa > "$HOME/mystery-santa-backups/santa.dump"
 ```
 
 **Восстановление в пустую базу** перед запуском web:
 ```bash
-docker compose exec -T db pg_restore --exit-on-error --single-transaction -U santa -d santa < santa.dump
+docker compose exec -T db pg_restore --exit-on-error --single-transaction -U santa -d santa < "$HOME/mystery-santa-backups/santa.dump"
 ```
 
 **Локальная проверка Docker-сборки:** оставьте в `.env` `DOMAIN=localhost`, запустите
@@ -128,7 +153,12 @@ docker compose exec -T db pg_restore --exit-on-error --single-transaction -U san
 самоподписанный сертификат, браузер предупредит — это нормально.
 
 > ⚠️ `docker compose down -v` удаляет volumes, то есть **базу и сертификаты**.
-> Для остановки используйте `docker compose down` без `-v`.
+> Для остановки используйте `docker compose --profile telegram down` без `-v`.
+
+По окончании игры остановите стек и проверьте, где остались данные. Удалите
+данные аккаунтов и игр в течение 30 дней после закрытия сервиса.
+Учитывайте том PostgreSQL, ручные дампы, журналы и снимки у провайдера. Срок и способ
+удаления копий VPS нужно подтвердить в кабинете или у поддержки провайдера.
 
 ## Перенос существующей SQLite-базы
 
@@ -268,7 +298,8 @@ Telegram Bot API. На сервере с уже настроенным `HTTPS_PR
 как запасная настройка. Уберите `api.telegram.org` из `NO_PROXY`, если он там есть.
 
 ```bash
-docker compose --profile telegram up -d --build
+docker compose build web
+docker compose --profile telegram up -d --wait
 docker compose logs -f telegram
 ```
 
@@ -311,12 +342,12 @@ docker compose exec telegram flask --app app telegram-check
 
 ## Документы для публичного запуска
 
-На регистрации доступны политика обработки персональных данных, отдельное согласие
-на обработку и отдельное добровольное согласие на рекламу. Служебные сообщения
-не зависят от согласия на рекламу. Рекламные сообщения приложение не отправляет.
+На регистрации доступны политика обработки персональных данных и отдельное согласие
+на обработку. Уведомления о жеребьёвке и новых сообщениях можно включить на регистрации
+или настроить в профиле.
 
-Заполните переменные `LEGAL_*` реальными данными оператора и поставщиков.
-Сверьте тексты со сроками хранения, договорами, местом обработки данных и
-условиями передачи данных в Telegram вашего развёртывания. Пока реквизиты не заполнены,
-веб-страницы документов помечены как проекты. При утверждении новой редакции
-документов обновите `LEGAL_VERSION` в `app.py`.
+Заполните переменные `LEGAL_*` в `.env` по [шаблону для VPS](deploy/vps.env.example).
+Сверьте реквизиты оператора, сроки хранения и удаления резервных копий,
+место размещения базы и условия передачи данных Telegram и картографическим
+поставщикам. При любых пустых полях страницы отмечены как проекты. При утверждении
+новой редакции документов обновите `LEGAL_VERSION` в `app.py`.

@@ -81,7 +81,7 @@ INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
 BUDGET_PATTERN = re.compile(r"[0-9]{1,50}")
 MIN_PASSWORD = 8
 MAX_PASSWORD = 256
-LEGAL_VERSION = "2026-12-15"
+LEGAL_VERSION = "2026-12-20.2"
 MIN_MEMBERS = 3
 DRAW_ATTEMPTS = 1000
 MAX_PICKUP_POINT = 300
@@ -367,7 +367,7 @@ def register():
         return redirect_after_auth(invite_token)
     telegram_ready = bool(bot.enabled and telegram_username())
     form = {"username": "", "display_name": "", "personal_data": False, "privacy_policy": False,
-            "advertising": False, "telegram_alerts": False}
+            "telegram_alerts": False}
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         display_name = request.form.get("display_name", "").strip()
@@ -375,11 +375,10 @@ def register():
         personal_data = request.form.get("personal_data") == "on"
         privacy_policy = request.form.get("privacy_policy") == "on"
         telegram_code = request.form.get("telegram_code", "").strip()
-        advertising = request.form.get("advertising") == "on"
         telegram_alerts = request.form.get("telegram_alerts") == "on"
         form = {"username": username, "display_name": display_name,
                 "personal_data": personal_data, "privacy_policy": privacy_policy,
-                "advertising": advertising, "telegram_alerts": telegram_alerts}
+                "telegram_alerts": telegram_alerts}
 
         errors = []
         if not USERNAME_RE.fullmatch(username):
@@ -415,13 +414,10 @@ def register():
                                VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
                             (username, display_name, password_hash, chat_id, telegram_alerts, telegram_alerts),
                         )
-                        purposes = ["personal_data", "privacy_policy"]
-                        if advertising:
-                            purposes.append("advertising")
                         get_db().execute(
                             """INSERT INTO user_consents (user_id, purpose, version)
-                               SELECT %s, purpose, %s FROM unnest(%s::text[]) AS purpose""",
-                            (user["id"], LEGAL_VERSION, purposes),
+                               VALUES (%s, 'personal_data', %s), (%s, 'privacy_policy', %s)""",
+                            (user["id"], LEGAL_VERSION, user["id"], LEGAL_VERSION),
                         )
             except psycopg.errors.UniqueViolation as error:
                 if error.diag.constraint_name == "users_telegram_chat_id_key":
@@ -468,7 +464,6 @@ def login():
 PUBLIC_DOCUMENTS = {
     "privacy": ("Политика обработки персональных данных", "privacy.html"),
     "personal-data": ("Согласие на обработку персональных данных", "personal_data.html"),
-    "advertising": ("Согласие на получение рекламы", "advertising.html"),
 }
 
 
@@ -478,8 +473,8 @@ def legal_document(slug):
     if document is None:
         abort(404)
     title, template = document
-    operator = {field: os.getenv(f"LEGAL_{field.upper()}", "").strip()
-                for field in ("operator", "address", "contact", "hosting", "telegram_provider", "transfer", "retention")}
+    fields = ("operator", "address", "contact", "hosting", "telegram_provider", "transfer", "retention", "backups")
+    operator = {field: os.getenv(f"LEGAL_{field.upper()}", "").strip() for field in fields}
     return render_template(f"legal/{template}", title=title, operator=operator,
                            draft=not all(operator.values()), version=LEGAL_VERSION)
 
@@ -518,23 +513,11 @@ def profile():
             get_db().execute("UPDATE users SET avatar = NULL WHERE id = %s", (owner,))
             flash("Фото профиля удалено.", "success")
             return redirect(url_for("profile"))
-        if action == "withdraw_advertising":
-            get_db().execute(
-                """UPDATE user_consents SET withdrawn_at = now()
-                    WHERE user_id = %s AND purpose = 'advertising' AND withdrawn_at IS NULL""",
-                (owner,),
-            )
-            flash("Согласие на рекламные сообщения отозвано.", "success")
-            return redirect(url_for("profile"))
         if action == "telegram_disconnect":
             with get_db().transaction():
                 get_db().execute("UPDATE users SET telegram_chat_id=NULL WHERE id=%s", (owner,))
                 get_db().execute("DELETE FROM telegram_links WHERE user_id=%s", (owner,))
                 get_db().execute("DELETE FROM telegram_notifications WHERE user_id=%s", (owner,))
-                get_db().execute(
-                    """UPDATE user_consents SET withdrawn_at=now()
-                        WHERE user_id=%s AND purpose='advertising' AND withdrawn_at IS NULL""", (owner,),
-                )
             session.pop("telegram_link", None)
             flash("Telegram отключён.", "success")
             return redirect(url_for("profile", _anchor="profile-telegram"))
@@ -572,14 +555,9 @@ def profile():
             abort(400)
         return redirect(url_for("telegram_setup") if setup else url_for("profile", _anchor="profile-telegram"))
 
-    advertising_consent = query_one(
-        """SELECT id FROM user_consents WHERE user_id=%s AND purpose='advertising'
-            AND version=%s AND withdrawn_at IS NULL""", (owner, LEGAL_VERSION),
-    )
     response = app.make_response(render_template(
         "telegram_setup.html" if setup else "profile.html",
         bot_username=bot_username, bot_url=f"https://t.me/{bot_username or 'PochtaSantyBot'}",
-        advertising_consent=advertising_consent,
     ))
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "private, no-store"

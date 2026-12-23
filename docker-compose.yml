@@ -1,7 +1,14 @@
+x-logging: &service-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:17
     restart: unless-stopped
+    logging: *service-logging
     environment:
       POSTGRES_DB: santa
       POSTGRES_USER: santa
@@ -18,6 +25,7 @@ services:
     build: .
     image: mystery-santa:latest
     restart: unless-stopped
+    logging: *service-logging
     environment: &web-environment
       SECRET_KEY: ${SECRET_KEY:?Задайте SECRET_KEY в файле .env}
       PGHOST: db
@@ -38,6 +46,7 @@ services:
       LEGAL_TELEGRAM_PROVIDER: ${LEGAL_TELEGRAM_PROVIDER:-}
       LEGAL_TRANSFER: ${LEGAL_TRANSFER:-}
       LEGAL_RETENTION: ${LEGAL_RETENTION:-}
+      LEGAL_BACKUPS: ${LEGAL_BACKUPS:-}
     depends_on:
       db:
         condition: service_healthy
@@ -47,11 +56,13 @@ services:
 
   telegram:
     image: mystery-santa:latest
+    pull_policy: never
     profiles: ["telegram"]
     command: ["flask", "--app", "app", "telegram-worker"]
     healthcheck:
       disable: true
     restart: unless-stopped
+    logging: *service-logging
     environment:
       <<: *web-environment
       TELEGRAM_PROXY: ${TELEGRAM_PROXY:-${HTTPS_PROXY:-}}
@@ -62,6 +73,7 @@ services:
   caddy:
     image: caddy:2.8.4
     restart: unless-stopped
+    logging: *service-logging
     depends_on:
       web:
         condition: service_healthy

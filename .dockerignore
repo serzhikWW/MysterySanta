@@ -10,7 +10,10 @@ __pycache__/
 *.db-journal
 *.db-wal
 *.db-shm
+*.dump
 .env
+.env.*
+deploy/
 data/
 Dockerfile
 docker-compose.yml

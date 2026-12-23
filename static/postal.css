@@ -395,7 +395,6 @@ input:not([type="hidden"]), textarea, select { border-radius: .5rem; }
 .registration-consents { display: grid; gap: .85rem; padding-block: .25rem; }
 .consent-label { display: flex; gap: .6rem; align-items: start; }
 .consent-label input { width: 1rem; min-height: 1rem; flex: none; margin: .19rem 0 0; accent-color: var(--primary); }
-.consent-label small { display: inline; margin: 0; color: var(--muted); }
 .consent-documents { display: flex; flex-wrap: wrap; gap: .25rem .9rem; padding-inline-start: 1.6rem; font-size: .85rem; }
 .profile-pending { color: var(--muted); border: 1px solid var(--line); border-radius: 2rem; padding: .2rem .55rem; font-size: .76rem; }
 .legal-document { width: min(100%, 48rem); margin-inline: auto; display: grid; gap: 1.1rem; }

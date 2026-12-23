@@ -25,5 +25,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # --preload: app.py (и init_db) импортируется один раз в мастер-процессе,
 # поэтому воркеры не создают схему одновременно.
-CMD ["gunicorn", "--preload", "--workers", "2", "--bind", "0.0.0.0:8000", \
-     "--access-logfile", "-", "app:app"]
+CMD ["gunicorn", "--preload", "--workers", "2", "--bind", "0.0.0.0:8000", "app:app"]
