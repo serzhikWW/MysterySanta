@@ -1,6 +1,9 @@
 # Caddy сам получает и продлевает HTTPS-сертификат для $DOMAIN.
 # DOMAIN=localhost — локальный самоподписанный сертификат для проверки.
-{$DOMAIN} {
+{$DOMAIN} {$DOMAIN_ALIASES} {
+	@alias not host {$DOMAIN}
+	redir @alias https://{$DOMAIN}{uri} 308
+
 	encode gzip zstd
 
 	header {

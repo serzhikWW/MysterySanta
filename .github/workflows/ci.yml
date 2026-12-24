@@ -25,6 +25,11 @@ jobs:
         run: |
           bash -n deploy/update-vps.sh
           for file in static/*.js; do node --check "$file"; done
+      - name: Check the Caddy configuration
+        env:
+          DOMAIN: example.com
+          DOMAIN_ALIASES: www.example.com old.example.com
+        run: docker compose run --rm --no-deps --entrypoint caddy caddy adapt --config /etc/caddy/Caddyfile >/dev/null
       - name: Build and start the application
         run: docker compose up -d --build --wait --wait-timeout 90 web
       - name: Check the application with PostgreSQL

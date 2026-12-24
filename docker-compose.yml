@@ -79,6 +79,7 @@ services:
         condition: service_healthy
     environment:
       DOMAIN: ${DOMAIN:-localhost}
+      DOMAIN_ALIASES: ${DOMAIN_ALIASES:-}
     ports:
       - "80:80"
       - "443:443"

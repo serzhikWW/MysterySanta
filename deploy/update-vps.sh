@@ -3,7 +3,6 @@ set -euo pipefail
 
 repository=serzhikWW/MysterySanta
 remote="https://github.com/$repository.git"
-hostname=zero71362-33369.tomsk.host
 installation=/opt/mysterysanta
 state=/var/lib/mysterysanta-deploy
 releases="$state/releases"
@@ -62,6 +61,10 @@ if [[ ! -d $release ]]; then
   mv -T -- "$staging" "$release"
   trap - EXIT
 fi
+
+hostname=$(compose "$release" config --format json |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["caddy"]["environment"]["DOMAIN"])')
+[[ $hostname =~ ^[[:alnum:]][[:alnum:].-]*$ ]]
 
 web_container=$(compose "$previous" ps --all --quiet web)
 previous_image=$(docker inspect --format '{{.Image}}' "$web_container")
