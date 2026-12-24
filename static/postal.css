@@ -443,7 +443,7 @@ input:not([type="hidden"]), textarea, select { border-radius: .5rem; }
   padding: clamp(1.15rem, 4vw, 2.65rem);
   gap: 1.5rem;
 }
-.legal-document header p, .legal-document dd { color: var(--muted); }
+.legal-document dd { color: var(--muted); }
 .legal-document section { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
 .legal-document section h2 { margin: 0; font-size: clamp(1.12rem, 3vw, 1.4rem); }
 .legal-document section p { margin: 0; }

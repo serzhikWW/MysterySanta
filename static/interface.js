@@ -29,6 +29,19 @@ for (const copyButton of document.querySelectorAll("[data-copy]")) {
 
 const chatLog = document.querySelector("[data-chat-log]");
 if (chatLog) {
+  const dateFormat = new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  for (const timestamp of chatLog.querySelectorAll("[data-chat-time]")) {
+    const date = new Date(timestamp.dateTime);
+    if (!Number.isNaN(date.getTime())) {
+      timestamp.textContent = dateFormat.format(date).replace(",", "");
+    }
+  }
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 

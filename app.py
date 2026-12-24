@@ -81,7 +81,7 @@ INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
 BUDGET_PATTERN = re.compile(r"[0-9]{1,50}")
 MIN_PASSWORD = 8
 MAX_PASSWORD = 256
-LEGAL_VERSION = "2026-12-20.2"
+LEGAL_VERSION = "2026-12-24.1"
 MIN_MEMBERS = 3
 DRAW_ATTEMPTS = 1000
 MAX_PICKUP_POINT = 300
@@ -475,8 +475,7 @@ def legal_document(slug):
     title, template = document
     fields = ("operator", "address", "contact", "hosting", "telegram_provider", "transfer", "retention", "backups")
     operator = {field: os.getenv(f"LEGAL_{field.upper()}", "").strip() for field in fields}
-    return render_template(f"legal/{template}", title=title, operator=operator,
-                           draft=not all(operator.values()), version=LEGAL_VERSION)
+    return render_template(f"legal/{template}", title=title, operator=operator)
 
 
 @app.route("/profile/telegram", methods=["GET", "POST"], endpoint="telegram_setup")

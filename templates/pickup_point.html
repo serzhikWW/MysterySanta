@@ -27,7 +27,7 @@
         <div data-panel hidden>
           <p>Нажмите на пункт {{ title }}, чтобы подставить его адрес.</p>
           <div class="pickup-map" data-map aria-label="Пункты {{ title }} на карте"></div>
-          {% if config.YANDEX_MAPS_API_KEY %}<small>Данные ПВЗ © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small>{% endif %}
+          <small>Данные ПВЗ © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small>
           <button type="button" class="button button-subtle" data-locate>Найти меня</button>
         </div>
         <small role="status" data-status></small>
@@ -57,10 +57,6 @@
 {% if config.YANDEX_MAPS_API_KEY %}
 <script defer referrerpolicy="origin" src="https://api-maps.yandex.ru/2.1/?lang=ru_RU&amp;apikey={{ config.YANDEX_MAPS_API_KEY|urlencode }}"></script>
 <script defer src="{{ url_for('static', filename='pickup-yandex.js') }}"></script>
-{% else %}
-<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
-<script defer src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
-<script defer src="{{ url_for('static', filename='pickup-leaflet.js') }}"></script>
-{% endif %}
 <script defer src="{{ url_for('static', filename='pickup-map.js') }}"></script>
+{% endif %}
 {% endmacro %}

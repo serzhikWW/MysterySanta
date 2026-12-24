@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      POSTGRES_PASSWORD: ci-only-password
+      SECRET_KEY: ci-only-secret
+      YANDEX_MAPS_API_KEY: ci-placeholder-key
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check script syntax
+        run: |
+          bash -n deploy/update-vps.sh
+          for file in static/*.js; do node --check "$file"; done
+      - name: Build and start the application
+        run: docker compose up -d --build --wait --wait-timeout 90 web
+      - name: Check the application with PostgreSQL
+        run: |
+          docker compose exec -T web python - <<'PY'
+          from app import app
+
+          with app.test_client() as client:
+              assert client.get('/healthz').json == {'status': 'ok'}
+              assert client.get('/register').status_code == 200
+              for slug in ('privacy', 'personal-data'):
+                  response = client.get('/documents/' + slug)
+                  assert response.status_code == 200
+                  assert b'notice-warning' not in response.data
+              assert client.get('/static/vendor/leaflet/leaflet.js').status_code == 404
+
+          with app.test_request_context('/'):
+              template = app.jinja_env.get_template('pickup_point.html')
+              markup = template.make_module().pickup_field('', None, {})
+              assert 'api-maps.yandex.ru' in markup and 'pickup-yandex.js' in markup
+              app.config['YANDEX_MAPS_API_KEY'] = ''
+              markup = template.make_module().pickup_field('', None, {})
+              assert 'data-address' in markup and 'pickup-yandex.js' not in markup
+          PY
+      - name: Show test service logs
+        if: failure()
+        run: docker compose logs db web

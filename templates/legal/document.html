@@ -2,13 +2,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
   <article class="surface legal-document">
-    <header>
-      <h1>{{ title }}</h1>
-      <p>«Тайный Санта» · редакция {{ version }}</p>
-    </header>
-    {% if draft %}
-      <p class="notice notice-warning">Проект документа. Реквизиты оператора и сведения о поставщиках услуг заполняются перед запуском сайта.</p>
-    {% endif %}
+    <h1>{{ title }}</h1>
     {% block document %}{% endblock %}
     <p><a href="{{ url_for('legal_document', slug='privacy') }}">Политика</a> ·
        <a href="{{ url_for('legal_document', slug='personal-data') }}">Согласие на обработку</a></p>

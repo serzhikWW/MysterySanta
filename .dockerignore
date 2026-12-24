@@ -4,6 +4,7 @@ venv/
 .vscode/
 .claude/
 .git/
+.github/
 __pycache__/
 *.pyc
 *.db

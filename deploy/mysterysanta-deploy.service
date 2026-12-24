@@ -1,0 +1,13 @@
+[Unit]
+Description=Deploy a verified MysterySanta main revision
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+StateDirectory=mysterysanta-deploy
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/sbin/mysterysanta-deploy
+TimeoutStartSec=10min

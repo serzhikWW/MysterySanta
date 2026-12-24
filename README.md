@@ -49,7 +49,7 @@ Dockerfile, docker-compose.yml, Caddyfile, .env.example — деплой в Dock
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Для Яндекс Карт задайте в `.env` браузерный ключ `YANDEX_MAPS_API_KEY` из [кабинета разработчика Яндекса](https://developer.tech.yandex.ru/) для JavaScript API и перезапустите приложение. При запуске через Docker примените конфигурацию командой `docker compose up -d --build web`. Без ключа используется OpenStreetMap. Адреса ПВЗ в обоих режимах предоставляет Photon.
+Для карты выбора ПВЗ задайте в `.env` браузерный ключ `YANDEX_MAPS_API_KEY` для JavaScript API из [кабинета разработчика Яндекса](https://developer.tech.yandex.ru/). Адреса ПВЗ предоставляет Photon. Без ключа адрес можно ввести вручную.
 
 ## Запуск локально
 
@@ -339,6 +339,29 @@ docker compose exec telegram flask --app app telegram-check
 
 Запускайте один процесс `telegram-worker` на токен. Он получает обновления
 через long polling, поэтому отдельный публичный адрес для бота не нужен.
+
+## Автоматический деплой на VPS
+
+GitHub Actions проверяет пул-реквесты в `main` и коммиты в этой ветке. Таймер
+`mysterysanta-deploy.timer` на VPS сверяет текущий коммит `main` примерно раз
+в две минуты и разворачивает его после успешного CI. Выпуски хранятся в
+`/var/lib/mysterysanta-deploy/releases`, а ссылка `current` указывает на активный.
+Сервисы продолжают использовать Compose-проект `mysterysanta` и настройки из
+`/opt/mysterysanta/.env`. Если после запуска проверка здоровья не проходит,
+скрипт восстанавливает предыдущий выпуск.
+
+Установите службу и таймер из проверенной копии `main` на VPS:
+
+```bash
+sudo install -m 0755 deploy/update-vps.sh /usr/local/sbin/mysterysanta-deploy
+sudo install -m 0644 deploy/mysterysanta-deploy.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mysterysanta-deploy.timer
+```
+
+Журнал деплоя доступен через `journalctl -u mysterysanta-deploy.service`. Для
+повтора выпуска после устранения причины сбоя удалите файл `failed` в
+`/var/lib/mysterysanta-deploy` и запустите службу вручную.
 
 ## Документы для публичного запуска
 

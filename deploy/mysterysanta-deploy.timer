@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a verified MysterySanta main revision
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=2min
+AccuracySec=15s
+Unit=mysterysanta-deploy.service
+
+[Install]
+WantedBy=timers.target

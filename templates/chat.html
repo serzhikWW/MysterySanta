@@ -21,7 +21,10 @@
           <ol class="messages">
             {% for m in messages %}
               <li class="message {{ 'message-mine' if m.mine else 'message-theirs' }}">
-                <div class="message-meta"><strong>{{ m.author }}</strong> <time datetime="{{ m.created_at | replace(' ', 'T') }}">{{ m.created_at | ru_dt }}</time></div>
+                <div class="message-meta">
+                  <strong>{{ m.author }}</strong>
+                  <time data-chat-time datetime="{{ m.created_at | replace(' ', 'T') }}Z">{{ m.created_at | ru_dt }} UTC</time>
+                </div>
                 {% if m.text %}<p>{{ m.text }}</p>{% endif %}
                 {% if m.has_image %}
                   {% set image_url = url_for('chat_image', group_id=group.id, message_id=m.id) %}
